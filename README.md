@@ -7,16 +7,40 @@
 
 ## Run
 
-From the project root, use `.env.example` as the list of settings. The programs read environment variables from their process, so set the required variables in each terminal. For the backend in PowerShell:
+From the project root, use `.env.example` as the list of settings. Go reads environment variables from each process, so set the required values in each terminal. SQLite uses `go-sqlite3`; Windows needs GCC on `PATH` and CGO enabled.
+
+Open three PowerShell terminals in the project root. Start the catalog first:
 
 ```powershell
+$env:CGO_ENABLED = '1'
+$env:CATALOG_ADDR = '127.0.0.1:9092'
+go run ./cmd/catalog
+```
+
+In the second terminal, start the backend:
+
+```powershell
+$env:CGO_ENABLED = '1'
 $env:JWT_SECRET = 'replace-with-a-local-secret-of-32-or-more-bytes'
+$env:ADMIN_DEMO_KEY = 'local-demo-key'
 go run ./cmd/backend
 ```
 
-The default addresses are HTTP and WebSocket at `127.0.0.1:8080`, TCP at `127.0.0.1:9090`, UDP at `127.0.0.1:9091` and gRPC at `127.0.0.1:9092`. To run a second stack, set different address and database variables in that stack's terminals. Register local synthetic users such as `alice`, `bob` and `charlie` through the login/register screen or `/api/auth/register`.
+The default addresses are HTTP and WebSocket at `127.0.0.1:8080`, TCP at `127.0.0.1:9090`, UDP at `127.0.0.1:9091` and gRPC at `127.0.0.1:9092`. In the third terminal, start the TUI:
 
-After integration, start `go run ./cmd/catalog`, then `go run ./cmd/backend`, then one or more `go run ./cmd/tui` processes. See [the network contract](docs/network-contract.md) for the current backend and TUI handoffs.
+```powershell
+go run ./cmd/tui
+```
+
+Register local synthetic users such as `alice`, `bob` and `charlie` through the login/register screen. Start another TUI process to test progress sync or chat. See [the network contract](docs/network-contract.md) for the backend and TUI interfaces.
+
+To trigger a release alert, log in through the UI or request a token, then use the same `ADMIN_DEMO_KEY` value configured on the backend:
+
+```powershell
+$login = Invoke-RestMethod 'http://127.0.0.1:8080/api/auth/login' -Method Post -ContentType 'application/json' -Body '{"username":"alice","password":"demo-password"}'
+$headers = @{ Authorization = "Bearer $($login.token)"; 'X-Admin-Demo-Key' = $env:ADMIN_DEMO_KEY }
+Invoke-RestMethod 'http://127.0.0.1:8080/api/admin/manga/one-piece/release' -Method Post -Headers $headers -ContentType 'application/json' -Body '{"total_chapters":1131}'
+```
 
 ## Demo on two devices
 

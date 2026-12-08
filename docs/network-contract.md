@@ -5,7 +5,9 @@ These are the interfaces between An's backend and screens and Vy's catalog, UDP 
 ## Backend integration
 
 - Vy's catalog adapter implements `library.Catalog` with `GetManga(context.Context, string) (contract.Manga, error)`. The input string is the stable manga ID. Apply the RPC timeout in the adapter. Map invalid IDs, missing records and unavailable or timed-out RPCs to `contract.ErrInvalidCatalogInput`, `contract.ErrMangaNotFound` and `contract.ErrCatalogUnavailable` respectively. Wrapped errors are accepted.
-- An passes the adapter as the third argument of `bootstrap.New(db, tokens, catalog)` in `cmd/backend/main.go`. Give An the discovery and release route registration functions and the UDP start/stop functions. An mounts them on `app.Router` and wires the UDP lifecycle. The backend already serves `/api/health`, auth, library and `/ws`.
+- `internal/backend/catalogclient.New(address, timeout)` returns the gRPC client. It implements the library catalog interface and also exposes `SearchManga`, `UpdateChapters` and `Close`.
+- `internal/backend/discovery.RegisterRoutes(router, catalog)` registers `GET /api/manga` and `GET /api/manga/:id`. `internal/backend/releases.RegisterRoutes(router, tokens, catalog, publisher, demoKey)` registers the protected release endpoint.
+- `internal/backend/alerts.Start(address, tokens.Verify)` starts the UDP listener and returns a server with `Publish(contract.Manga)` and `Close()` methods. `cmd/backend/main.go` passes the catalog client to `bootstrap.New(db, tokens, catalog)`, registers discovery and release routes, and starts the UDP listener. The backend also serves `/api/health`, auth, library and `/ws`.
 - Use `tokens.RequireUser()` for a protected Gin route, `accounts.User(c)` inside that route, and `tokens.Verify(token)` for UDP. The verified identity has a user ID, a new session ID for every login and JWT expiration time in `ExpiresAt`. The library looks up the manga through gRPC for new entries and chapter changes. A status-only update needs only backend SQLite.
 - Errors use `{"error":{"code":"code","message":"Readable message."}}`. Manga records share `contract.Manga`. Vy owns the Protobuf definitions and generated code. Use the scheduled UDP `subscribe`, `unsubscribe`, `subscribed` and `new_chapter` messages. Send each message in one datagram and use the sender's actual source address for registration.
 
@@ -15,6 +17,8 @@ These are the interfaces between An's backend and screens and Vy's catalog, UDP 
 - Create a fresh `context.WithCancel` for each login. Pass it to `library.NewScreen(app, sessionContext, api, token, onTCPStatus)` and `chat.NewScreen(app, sessionContext, "ws://"+apiAddr+"/ws", token, onWSStatus)`. Mount their `View()` values as pages. Status callbacks are optional and run on the TUI event loop.
 - Start `go libraryScreen.RunTCP(tcpAddr)` once per login. It loads the current library, listens for progress and reloads once after a connection is established or restored. From the discovery screen, call `libraryScreen.Add(selectedManga, onResult)` on the TUI event loop. `onResult(error)` receives the result on that loop too. A successful add updates My Library, using the title supplied in `selectedManga` and falling back to IDs on a later login.
 - Cancel the session context on logout, then replace its pages. Cancel the app context before leaving the TUI. Build new screen instances for the next login. My Library uses Enter or Tab to edit and Esc to return to the list. Chat connects when the user selects Join room.
+
+Vy's shell starts at `cmd/tui` and is wired in `internal/tui/shell`. `internal/tui/discovery.NewScreen` takes an add callback and calls the library screen's `Add` method. `internal/tui/notifications.RunUDP` subscribes with its listening socket, refreshes the subscription, and passes alerts to the notification view.
 
 ## Address configuration for two devices
 

@@ -1,0 +1,116 @@
+package alerts
+
+import (
+	"encoding/json"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/anhang204/Netcentric_Project/internal/contract"
+)
+
+const subscriptionTTL = 90 * time.Second
+
+type Message struct {
+	Type      string `json:"type"`
+	Token     string `json:"token,omitempty"`
+	MangaID   string `json:"manga_id,omitempty"`
+	Chapter   int    `json:"chapter,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+}
+
+type subscriber struct {
+	address   *net.UDPAddr
+	userID    int64
+	sessionID string
+	expiresAt time.Time
+}
+
+type Server struct {
+	conn   *net.UDPConn
+	verify func(string) (contract.Identity, error)
+	mu     sync.Mutex
+	subs   map[string]subscriber
+	once   sync.Once
+}
+
+// Start binds UDP_ADDR and begins accepting authenticated subscriptions.
+func Start(address string, verify func(string) (contract.Identity, error)) (*Server, error) {
+	local, err := net.ResolveUDPAddr("udp", address)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := net.ListenUDP("udp", local)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{conn: conn, verify: verify, subs: make(map[string]subscriber)}
+	go s.serve()
+	return s, nil
+}
+
+func (s *Server) Addr() net.Addr { return s.conn.LocalAddr() }
+
+func (s *Server) Close() error {
+	var err error
+	s.once.Do(func() { err = s.conn.Close() })
+	return err
+}
+
+func (s *Server) serve() {
+	buffer := make([]byte, 2048)
+	for {
+		n, remote, err := s.conn.ReadFromUDP(buffer)
+		if err != nil {
+			return
+		}
+		var message Message
+		if json.Unmarshal(buffer[:n], &message) != nil || message.Type != "subscribe" && message.Type != "unsubscribe" {
+			continue
+		}
+		identity, err := s.verify(message.Token)
+		if err != nil || !identity.ExpiresAt.After(time.Now()) {
+			continue
+		}
+		key := remote.String()
+		if message.Type == "unsubscribe" {
+			s.mu.Lock()
+			if current, ok := s.subs[key]; ok && current.userID == identity.UserID && current.sessionID == identity.SessionID {
+				delete(s.subs, key)
+			}
+			s.mu.Unlock()
+			continue
+		}
+		expires := time.Now().Add(subscriptionTTL)
+		if identity.ExpiresAt.Before(expires) {
+			expires = identity.ExpiresAt
+		}
+		s.mu.Lock()
+		s.subs[key] = subscriber{address: remote, userID: identity.UserID, sessionID: identity.SessionID, expiresAt: expires}
+		s.mu.Unlock()
+		ack, _ := json.Marshal(Message{Type: "subscribed", ExpiresAt: expires.UTC().Format(time.RFC3339)})
+		_, _ = s.conn.WriteToUDP(ack, remote)
+	}
+}
+
+// Publish sends best-effort chapter alerts to current subscriptions.
+func (s *Server) Publish(manga contract.Manga) {
+	data, err := json.Marshal(Message{Type: "new_chapter", MangaID: manga.ID, Chapter: manga.TotalChapters})
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	addresses := make([]*net.UDPAddr, 0, len(s.subs))
+	for key, sub := range s.subs {
+		if !sub.expiresAt.After(now) {
+			delete(s.subs, key)
+			continue
+		}
+		addresses = append(addresses, sub.address)
+	}
+	s.mu.Unlock()
+	for _, address := range addresses {
+		_, _ = s.conn.WriteToUDP(data, address)
+	}
+}

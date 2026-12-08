@@ -11,7 +11,11 @@ import (
 	"time"
 
 	"github.com/anhang204/Netcentric_Project/internal/backend/accounts"
+	"github.com/anhang204/Netcentric_Project/internal/backend/alerts"
 	"github.com/anhang204/Netcentric_Project/internal/backend/bootstrap"
+	"github.com/anhang204/Netcentric_Project/internal/backend/catalogclient"
+	"github.com/anhang204/Netcentric_Project/internal/backend/discovery"
+	"github.com/anhang204/Netcentric_Project/internal/backend/releases"
 	"github.com/anhang204/Netcentric_Project/internal/backend/store"
 )
 
@@ -31,10 +35,20 @@ func run() error {
 		return err
 	}
 	defer db.Close()
-
-	// Pass the catalog client's GetManga adapter here when integrating Vy's branch.
-	app := bootstrap.New(db, tokens, nil)
+	catalog, err := catalogclient.New(setting("CATALOG_ADDR", "127.0.0.1:9092"), durationSetting("CATALOG_RPC_TIMEOUT", 2*time.Second))
+	if err != nil {
+		return err
+	}
+	defer catalog.Close()
+	app := bootstrap.New(db, tokens, catalog)
 	defer app.Close()
+	discovery.RegisterRoutes(app.Router, catalog)
+	udp, err := alerts.Start(setting("UDP_ADDR", "127.0.0.1:9091"), tokens.Verify)
+	if err != nil {
+		return err
+	}
+	defer udp.Close()
+	releases.RegisterRoutes(app.Router, tokens, catalog, udp, os.Getenv("ADMIN_DEMO_KEY"))
 	httpListener, err := net.Listen("tcp", setting("API_ADDR", "127.0.0.1:8080"))
 	if err != nil {
 		return err
@@ -50,7 +64,7 @@ func run() error {
 	stopped := make(chan error, 2)
 	go func() { stopped <- server.Serve(httpListener) }()
 	go func() { stopped <- app.Progress.Serve(tcpListener) }()
-	log.Printf("HTTP and WebSocket at %s, progress TCP at %s", httpListener.Addr(), tcpListener.Addr())
+	log.Printf("HTTP and WebSocket at %s, progress TCP at %s, alerts UDP at %s", httpListener.Addr(), tcpListener.Addr(), udp.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -70,6 +84,15 @@ func run() error {
 func setting(name, fallback string) string {
 	if value := os.Getenv(name); value != "" {
 		return value
+	}
+	return fallback
+}
+
+func durationSetting(name string, fallback time.Duration) time.Duration {
+	if value := os.Getenv(name); value != "" {
+		if parsed, err := time.ParseDuration(value); err == nil && parsed > 0 {
+			return parsed
+		}
 	}
 	return fallback
 }
