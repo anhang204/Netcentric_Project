@@ -32,19 +32,22 @@ The default addresses are HTTP and WebSocket at `127.0.0.1:8080`, TCP at `127.0.
 go run ./cmd/tui
 ```
 
-Register local synthetic users such as `alice`, `bob` and `charlie` through the login/register screen. Start another TUI process to test progress sync or chat. See [the network contract](docs/network-contract.md) for the backend and TUI interfaces.
+Register local synthetic users such as `alice`, `bob` and `charlie` with `demo-password` through the login/register screen. Use F1 for Discover, F2 for My Library, F3 for Discussion, F4 for Alerts, F5 for Help, and F6 to return to the menu. In Discover, use Enter to search, the arrow keys to select a result, Enter to add it, and Esc to return to the search form.
 
-To trigger a release alert, log in through the UI or request a token, then use the same `ADMIN_DEMO_KEY` value configured on the backend:
+To trigger a release alert, set `$api` to the backend URL and `$env:ADMIN_DEMO_KEY` to the backend's demo key in the terminal issuing the request. For the two-device demo, use An's LAN IP in `$api`.
 
 ```powershell
-$login = Invoke-RestMethod 'http://127.0.0.1:8080/api/auth/login' -Method Post -ContentType 'application/json' -Body '{"username":"alice","password":"demo-password"}'
+$api = 'http://127.0.0.1:8080'
+$login = Invoke-RestMethod "$api/api/auth/login" -Method Post -ContentType 'application/json' -Body '{"username":"alice","password":"demo-password"}'
 $headers = @{ Authorization = "Bearer $($login.token)"; 'X-Admin-Demo-Key' = $env:ADMIN_DEMO_KEY }
-Invoke-RestMethod 'http://127.0.0.1:8080/api/admin/manga/one-piece/release' -Method Post -Headers $headers -ContentType 'application/json' -Body '{"total_chapters":1131}'
+$manga = Invoke-RestMethod "$api/api/manga/one-piece"
+$release = @{ total_chapters = [int]$manga.total_chapters + 1 } | ConvertTo-Json -Compress
+Invoke-RestMethod "$api/api/admin/manga/one-piece/release" -Method Post -Headers $headers -ContentType 'application/json' -Body $release
 ```
 
 ## Demo on two devices
 
-After integration, connect An's and Vy's devices to the same private Wi-Fi or hotspot. On An's device, run `ipconfig` and find the IPv4 address of the adapter on that network. Replace `192.168.1.20` below with that address.
+Connect An's and Vy's devices to the same private Wi-Fi or hotspot. On An's device, run `ipconfig` and find the IPv4 address of the adapter on that network. Replace `192.168.1.20` below with that address.
 
 Start the catalog on An's device at `127.0.0.1:9092` with `go run ./cmd/catalog`. In a second terminal on An's device, start the backend with these settings:
 
@@ -73,10 +76,11 @@ go run ./cmd/tui
 Check `/api/health` from Vy's device before the demo. If the request fails, check the IP, whether the devices can reach each other on the network, and whether inbound TCP `8080` and `9090` and UDP `9091` are allowed on An's private network. Catalog gRPC stays on An's device.
 
 1. Log in as the same synthetic account on both devices. Find and add a manga, change its chapter on An's TUI, and show the update on Vy's TUI.
-2. Subscribe to UDP alerts on both devices and trigger a release from the backend's admin/demo flow. Show the notification on each device.
+2. Open Alerts on both devices. The TUI subscribes at login. Wait for `UDP: Subscribed`, trigger a release with the commands above, and show the notification on each device.
 3. Log Vy into a different synthetic account and join the same chat room from both devices. Exchange messages. Use a third TUI session on either device for the separate-account and separate-room checks.
+4. Stop and restart the catalog to demonstrate the controlled discovery error and recovery. Restart the backend with the same database path and verify the account and reading progress.
 
-## Verify An's work
+## Verify
 
 ```powershell
 go test -count=1 ./...
@@ -84,4 +88,4 @@ go vet ./...
 go test -race -count=1 ./...
 ```
 
-The bootstrap tests open real loopback HTTP, TCP and WebSocket listeners and temporary SQLite databases. Their catalog is a test fixture. The backend on An's branch starts accounts, library listing, TCP and chat. Manga additions and chapter changes return `503` until Vy's catalog adapter is passed at startup. The integrated TUI executable and the catalog/UDP features are delivered from Vy's branch.
+The automated tests use temporary data. The live demo uses the separate catalog process and the two SQLite databases. UDP alerts use best-effort delivery. Chat messages are held in memory for the live conversation.

@@ -30,15 +30,17 @@ func RegisterRoutes(router *gin.Engine, tokens *accounts.Tokens, catalog Catalog
 }
 
 func (h Handler) Release(c *gin.Context) {
+	var input struct {
+		TotalChapters int `json:"total_chapters"`
+	}
+	// Read the bounded JSON body before replying so closing the connection does not discard the response.
+	readErr := httpjson.Read(c, &input)
 	if h.DemoKey == "" || c.GetHeader("X-Admin-Demo-Key") != h.DemoKey {
 		httpjson.Error(c, http.StatusForbidden, "admin_key_required", "The demo admin key is invalid.")
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
-	var input struct {
-		TotalChapters int `json:"total_chapters"`
-	}
-	if id == "" || len(id) > 128 || strings.Contains(id, "/") || httpjson.Read(c, &input) != nil || input.TotalChapters < 0 {
+	if id == "" || len(id) > 128 || strings.Contains(id, "/") || readErr != nil || input.TotalChapters < 0 {
 		httpjson.Error(c, http.StatusBadRequest, "invalid_input", "Enter a manga ID and a nonnegative chapter total.")
 		return
 	}

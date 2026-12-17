@@ -17,7 +17,7 @@ type Screen struct {
 	ctx      context.Context
 	api      *contract.HTTPClient
 	token    string
-	onAdd    func(contract.Manga)
+	onAdd    func(contract.Manga, func(error))
 	view     *tview.Flex
 	query    *tview.InputField
 	list     *tview.List
@@ -26,7 +26,7 @@ type Screen struct {
 	items    []contract.Manga
 }
 
-func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPClient, token string, onAdd func(contract.Manga)) *Screen {
+func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPClient, token string, onAdd func(contract.Manga, func(error))) *Screen {
 	s := &Screen{
 		app: app, ctx: ctx, api: api, token: token, onAdd: onAdd,
 		query: tview.NewInputField().SetLabel("Title contains ").SetFieldWidth(32),
@@ -44,6 +44,17 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 	})
 	form := tview.NewForm().AddFormItem(s.query)
 	form.AddButton("Search", search).AddButton("Add selected to library", s.add)
+	s.list.SetInputCapture(func(key *tcell.EventKey) *tcell.EventKey {
+		switch key.Key() {
+		case tcell.KeyEnter:
+			s.add()
+		case tcell.KeyEsc:
+			s.app.SetFocus(form)
+		default:
+			return key
+		}
+		return nil
+	})
 	s.view = tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(form, 5, 0, true).
 		AddItem(tview.NewFlex().AddItem(s.list, 0, 1, true).AddItem(s.details, 0, 2, false), 0, 1, true).
@@ -81,8 +92,11 @@ func (s *Screen) search() {
 				s.feedback.SetText("No manga matched that title.")
 				s.details.SetText("")
 			} else {
-				s.feedback.SetText(fmt.Sprintf("Found %d manga. Select one to see its details.", len(s.items)))
+				s.feedback.SetText(fmt.Sprintf("Found %d manga. Use arrows to select, Enter to add, or Esc to search again.", len(s.items)))
 				s.showDetails(0)
+				if s.view.HasFocus() {
+					s.app.SetFocus(s.list)
+				}
 			}
 		})
 	}()
@@ -112,5 +126,11 @@ func (s *Screen) add() {
 	}
 	item := s.items[index]
 	s.feedback.SetText("Adding " + tview.Escape(item.Title) + " to your library…")
-	s.onAdd(item)
+	s.onAdd(item, func(err error) {
+		if err != nil {
+			s.feedback.SetText(err.Error())
+			return
+		}
+		s.feedback.SetText("Added " + tview.Escape(item.Title) + " to My Library.")
+	})
 }

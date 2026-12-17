@@ -1,12 +1,18 @@
 package releases
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anhang204/Netcentric_Project/internal/backend/accounts"
 	"github.com/anhang204/Netcentric_Project/internal/contract"
@@ -24,6 +30,56 @@ func (c *releaseCatalog) UpdateChapters(_ context.Context, id string, total int)
 	c.result.ID = id
 	c.result.TotalChapters = total
 	return c.result, nil
+}
+
+func TestWrongAdminKeyReturnsJSONWithConnectionClose(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tokens, err := accounts.NewTokens(testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := tokens.Issue(4, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	RegisterRoutes(router, tokens, nil, nil, "demo-key")
+	server := httptest.NewServer(router)
+	defer server.Close()
+	address := server.Listener.Addr().String()
+	conn, err := net.DialTimeout("tcp", address, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	body := `{"total_chapters":101}`
+	_, err = fmt.Fprintf(conn, "POST /api/admin/manga/one-piece/release HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nX-Admin-Demo-Key: wrong-key\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", address, token, len(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	conn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	_, earlyErr := reader.Peek(1)
+	var timeout net.Error
+	if !errors.As(earlyErr, &timeout) || !timeout.Timeout() {
+		t.Fatalf("server replied or closed before the request body arrived: %v", earlyErr)
+	}
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(conn, body); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodPost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var envelope contract.ErrorResponse
+	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusForbidden || envelope.Error.Code != "admin_key_required" {
+		t.Fatalf("want JSON 403 admin_key_required, got %d %+v", response.StatusCode, envelope)
+	}
 }
 
 type alertRecorder struct{ item contract.Manga }

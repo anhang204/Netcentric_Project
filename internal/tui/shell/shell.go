@@ -11,6 +11,7 @@ import (
 	discoveryui "github.com/anhang204/Netcentric_Project/internal/tui/discovery"
 	libraryui "github.com/anhang204/Netcentric_Project/internal/tui/library"
 	notificationui "github.com/anhang204/Netcentric_Project/internal/tui/notifications"
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
 
@@ -32,6 +33,7 @@ func Run() error {
 			sessionCancel()
 			sessionCancel = nil
 		}
+		app.SetInputCapture(nil)
 		login := accountui.NewScreen(app, appContext, api, func(token string) {
 			showSession(app, appContext, api, apiAddress, token, &sessionCancel, showLogin)
 		})
@@ -65,27 +67,25 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 	}
 	chat := chatui.NewScreen(app, ctx, strings.TrimRight(wsURL, "/")+"/ws", token, func(value string) { refreshStatus("Chat", value) })
 	alerts := notificationui.NewScreen()
-	discovery := discoveryui.NewScreen(app, ctx, api, token, func(manga contract.Manga) {
-		library.Add(manga, func(err error) {
-			if err == nil {
-				refreshStatus("TCP", states["TCP"])
-			}
-		})
-	})
+	discovery := discoveryui.NewScreen(app, ctx, api, token, library.Add)
 	pages := tview.NewPages()
 	pages.AddPage("discover", discovery.View(), true, true)
-	pages.AddPage("library", library.View(), true, true)
-	pages.AddPage("chat", chat.View(), true, true)
-	pages.AddPage("alerts", alerts.View(), true, true)
+	pages.AddPage("library", library.View(), true, false)
+	pages.AddPage("chat", chat.View(), true, false)
+	pages.AddPage("alerts", alerts.View(), true, false)
 	help := tview.NewTextView().SetWrap(true).SetText(
 		"MangaHub keyboard guide\n\n" +
-			"Use the buttons at the top to switch screens. In Search, enter a title and press Enter or Search.\n" +
+			"F1 Discover · F2 My Library · F3 Discussion · F4 Alerts · F5 Help · F6 Menu\n" +
+			"In Discover, search by title, use the arrow keys to select a result and press Enter to add it. Esc returns to search.\n" +
 			"In My Library, select a manga and press Enter or Tab to edit progress. Press Esc to return to the list.\n" +
 			"In Discussion, select Join room before sending a message. Alerts subscribe automatically after login.\n\n" +
 			"Use Logout before changing accounts. Network status appears at the bottom of the screen.")
 	help.SetBorder(true).SetTitle(" Help ")
-	pages.AddPage("help", help, true, true)
-	showPage := func(name string) { pages.SwitchToPage(name) }
+	pages.AddPage("help", help, true, false)
+	showPage := func(name string) {
+		pages.SwitchToPage(name)
+		app.SetFocus(pages)
+	}
 	nav := tview.NewForm()
 	nav.AddButton("Discover", func() { showPage("discover") })
 	nav.AddButton("My Library", func() { showPage("library") })
@@ -93,6 +93,20 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 	nav.AddButton("Alerts", func() { showPage("alerts") })
 	nav.AddButton("Help", func() { showPage("help") })
 	nav.AddButton("Logout", showLogin)
+	shortcuts := map[tcell.Key]string{
+		tcell.KeyF1: "discover", tcell.KeyF2: "library", tcell.KeyF3: "chat", tcell.KeyF4: "alerts", tcell.KeyF5: "help",
+	}
+	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if page, ok := shortcuts[event.Key()]; ok {
+			showPage(page)
+			return nil
+		}
+		if event.Key() == tcell.KeyF6 {
+			app.SetFocus(nav)
+			return nil
+		}
+		return event
+	})
 	layout := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(nav, 3, 0, true).
 		AddItem(pages, 0, 1, true).
