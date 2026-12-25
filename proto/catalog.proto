@@ -1,9 +1,13 @@
+// [SHARED CONTRACT - gRPC / PROTOBUF]
+// Strongly-typed RPC contract between the Gin backend (client) and Catalog service (server).
+// Generated Go stubs live in gen/catalogpb/.
 syntax = "proto3";
 
 package mangahub.catalog.v1;
 
 option go_package = "github.com/anhang204/Netcentric_Project/gen/catalogpb;catalogpb";
 
+// Manga metadata owned by catalog.db.
 message Manga {
   string id = 1;
   string title = 2;
@@ -15,7 +19,7 @@ message Manga {
 }
 
 message SearchMangaRequest {
-  string query = 1;
+  string query = 1; // Case-insensitive substring matched against title; empty lists all.
 }
 
 message SearchMangaResponse {
@@ -23,16 +27,19 @@ message SearchMangaResponse {
 }
 
 message GetMangaRequest {
-  string id = 1;
+  string id = 1; // Stable manga slug ID (e.g. "one-piece").
 }
 
 message UpdateChaptersRequest {
   string id = 1;
-  int32 total_chapters = 2;
+  int32 total_chapters = 2; // Must strictly increase the current stored total.
 }
 
 service CatalogService {
+  // Used by Discover (GET /api/manga?q=...).
   rpc SearchManga(SearchMangaRequest) returns (SearchMangaResponse);
+  // Used by Discover details (GET /api/manga/:id) and Library add/chapter-limit validation.
   rpc GetManga(GetMangaRequest) returns (Manga);
+  // Used by Admin release route (POST /api/admin/manga/:id/release) before UDP fan-out.
   rpc UpdateChapters(UpdateChaptersRequest) returns (Manga);
 }

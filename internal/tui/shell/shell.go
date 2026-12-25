@@ -1,3 +1,9 @@
+// [DEMO FLOW 0, 1 & 7 - TUI SHELL, NAVIGATION & SESSION LIFECYCLE]
+// Root coordinator of the tview terminal app:
+//   - Manages two context levels: appContext (process lifetime) -> sessionContext (one login)
+//   - Wires F1–F6 navigation, keyboard focus transfer, and the live protocol status bar
+//   - Launches background TCP Progress and UDP Alerts workers immediately upon login
+//   - Cancels sessionContext on Logout to cleanly close TCP/WS sockets and send UDP unsubscribe
 package shell
 
 import (
@@ -17,9 +23,11 @@ import (
 
 func Run() error {
 	app := tview.NewApplication()
+	// Top-level context canceled when the TUI exits cleanly.
 	appContext, cancelApp := context.WithCancel(context.Background())
 	defer cancelApp()
 
+	// For two-device LAN demo, API_ADDR / TCP_ADDR / UDP_ADDR point to Host A's LAN IPv4.
 	apiAddress := setting("API_ADDR", "127.0.0.1:8080")
 	apiBase := apiAddress
 	if !strings.HasPrefix(apiBase, "http://") && !strings.HasPrefix(apiBase, "https://") {
@@ -28,12 +36,16 @@ func Run() error {
 	api := contract.NewHTTPClient(apiBase)
 	var sessionCancel context.CancelFunc
 	var showLogin func()
+	// showLogin is called at startup AND whenever the user clicks Logout.
 	showLogin = func() {
+		// Step 1 (Logout teardown): cancel the previous login's context so TCP/WS sockets close
+		// and UDP sends "unsubscribe" before building a brand-new login screen.
 		if sessionCancel != nil {
 			sessionCancel()
 			sessionCancel = nil
 		}
 		app.SetInputCapture(nil)
+		// Step 2: Mount the Login/Register screen; onLogin transitions into showSession.
 		login := accountui.NewScreen(app, appContext, api, func(token string) {
 			showSession(app, appContext, api, apiAddress, token, &sessionCancel, showLogin)
 		})
@@ -43,19 +55,23 @@ func Run() error {
 	return app.Run()
 }
 
+// showSession initializes all authenticated pages and starts background TCP/UDP workers for one login.
 func showSession(app *tview.Application, appContext context.Context, api *contract.HTTPClient, apiAddress, token string, sessionCancel *context.CancelFunc, showLogin func()) {
 	if *sessionCancel != nil {
 		(*sessionCancel)()
 	}
+	// Child session context: canceling this on Logout tears down all network workers for this user.
 	ctx, cancel := context.WithCancel(appContext)
 	*sessionCancel = cancel
 	status := tview.NewTextView().SetWrap(true)
+	// Mutated exclusively on the tview UI event loop (via QueueUpdateDraw), so no mutex is needed.
 	states := map[string]string{"TCP": "Connecting", "UDP": "Starting", "Chat": "Disconnected"}
 	refreshStatus := func(protocol, value string) {
 		states[protocol] = value
 		status.SetText("Connections: TCP " + states["TCP"] + " · UDP " + states["UDP"] + " · chat " + states["Chat"])
 	}
 
+	// Build fresh per-session screens; WebSocket URL is derived automatically from API_ADDR.
 	library := libraryui.NewScreen(app, ctx, api, token, func(value string) { refreshStatus("TCP", value) })
 	wsURL := apiAddress
 	if strings.HasPrefix(wsURL, "https://") {
@@ -65,8 +81,10 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 	} else {
 		wsURL = "ws://" + wsURL
 	}
+	// Note: Chat stays Disconnected until the user explicitly selects "Join room" on F3.
 	chat := chatui.NewScreen(app, ctx, strings.TrimRight(wsURL, "/")+"/ws", token, func(value string) { refreshStatus("Chat", value) })
 	alerts := notificationui.NewScreen()
+	// Wire Discover's "Add" action directly into library.Add so new entries appear immediately on F2.
 	discovery := discoveryui.NewScreen(app, ctx, api, token, library.Add)
 	pages := tview.NewPages()
 	pages.AddPage("discover", discovery.View(), true, true)
@@ -82,6 +100,8 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 			"Use Logout before changing accounts. Network status appears at the bottom of the screen.")
 	help.SetBorder(true).SetTitle(" Help ")
 	pages.AddPage("help", help, true, false)
+	// Keyboard focus fix (Report Section 4): SwitchToPage alone leaves focus stuck on the nav bar,
+	// so explicitly transfer focus into the active page container.
 	showPage := func(name string) {
 		pages.SwitchToPage(name)
 		app.SetFocus(pages)
@@ -96,6 +116,7 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 	shortcuts := map[tcell.Key]string{
 		tcell.KeyF1: "discover", tcell.KeyF2: "library", tcell.KeyF3: "chat", tcell.KeyF4: "alerts", tcell.KeyF5: "help",
 	}
+	// Global shortcut capture: F1–F5 jump directly to screens; F6 returns focus to the top menu.
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if page, ok := shortcuts[event.Key()]; ok {
 			showPage(page)
@@ -114,6 +135,8 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 	refreshStatus("UDP", "Starting")
 	app.SetRoot(layout, true)
 
+	// Start background network workers off the tview event loop (UI updates use QueueUpdateDraw).
+	// Each callback re-checks ctx.Err() == nil to block stale events after Logout.
 	remoteUDP := setting("UDP_ADDR", "127.0.0.1:9091")
 	go library.RunTCP(setting("TCP_ADDR", "127.0.0.1:9090"))
 	go notificationui.RunUDP(ctx, remoteUDP, token, func(message notificationui.Message) {

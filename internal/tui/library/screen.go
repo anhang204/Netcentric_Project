@@ -1,3 +1,9 @@
+// [DEMO FLOW 2 & 3 - TUI MY LIBRARY SCREEN (F2)]
+// Displays the authenticated user's reading library and progress editor.
+// Concurrency & consistency features (Report Section 4 / Slide 9):
+//   - Partial-field edits: compares inputs against formBase so saving chapter preserves another session's status
+//   - Version guard (accept): rejects older rows if HTTP responses, reloads, and TCP pushes arrive out of order
+//   - Active-edit protection: live TCP updates refresh the list without overwriting an actively focused form
 package library
 
 import (
@@ -50,6 +56,7 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 	s.form.AddButton("Save progress", s.save)
 	s.form.SetCancelFunc(func() { app.SetFocus(s.list) })
 	s.form.SetBorder(true).SetTitle(" Reading Progress ")
+	// Pressing Enter or Tab on a selected library entry snapshots it into formBase and focuses the editor.
 	s.list.SetInputCapture(func(key *tcell.EventKey) *tcell.EventKey {
 		if s.selectedID() != "" && (key.Key() == tcell.KeyTab || key.Key() == tcell.KeyEnter) {
 			s.selectItem(s.list.GetCurrentItem())
@@ -89,6 +96,7 @@ func (s *Screen) Add(manga contract.Manga, done func(error)) {
 	}()
 }
 
+// save computes a minimal partial diff against formBase and submits PUT /api/library/:id/progress.
 func (s *Screen) save() {
 	if s.saving {
 		return
@@ -107,7 +115,7 @@ func (s *Screen) save() {
 	_, status := s.status.GetCurrentOption()
 	base := s.formBase
 	var input contract.UpdateProgressRequest
-	// Save only edited fields so another session's changes to the other field survive.
+	// Save only edited fields so another session's changes to the other field survive via SQLite COALESCE.
 	if chapter != base.CurrentChapter {
 		input.CurrentChapter = &chapter
 	}
@@ -121,6 +129,8 @@ func (s *Screen) save() {
 	}
 	s.saving = true
 	s.feedback.SetText("Saving…")
+	// Send HTTP PUT off the event loop; this caller TUI applies the saved row from the HTTP 200 response
+	// while sibling sessions receive the same version via TCP progress_updated.
 	go func() {
 		var entry contract.LibraryEntry
 		path := "/api/library/" + url.PathEscape(id) + "/progress"
@@ -134,6 +144,7 @@ func (s *Screen) save() {
 			if s.accept(entry) {
 				s.drawList()
 			}
+			// Advance formBase for the fields just saved; if the user hasn't typed further edits, sync the form.
 			if s.formBase == base {
 				s.formBase.CurrentChapter = chapter
 				s.formBase.Status = status
@@ -147,6 +158,7 @@ func (s *Screen) save() {
 	}()
 }
 
+// reload fetches GET /api/library on login and after every TCP reconnect to reconcile missed events.
 func (s *Screen) reload() {
 	var response contract.LibraryList
 	err := s.api.Do(s.ctx, http.MethodGet, "/api/library", s.token, nil, &response)
@@ -186,6 +198,8 @@ func (s *Screen) drawList() {
 	active := 0
 	for index, id := range s.ids {
 		entry := s.entries[id]
+		// Display cached title from Discover if known; otherwise fall back to manga_id so My Library
+		// never depends on Catalog gRPC being online.
 		title := s.titles[id]
 		if title == "" {
 			title = id
@@ -197,6 +211,7 @@ func (s *Screen) drawList() {
 	}
 	s.list.SetCurrentItem(active)
 	s.refreshingUI = false
+	// Update the progress form only while it is idle so incoming TCP pushes never overwrite active typing.
 	if selected == "" || !s.form.HasFocus() {
 		s.selectItem(active)
 	}
@@ -227,6 +242,7 @@ func (s *Screen) selectItem(index int) {
 	}
 }
 
+// queue safely dispatches UI mutations onto the tview event loop, ignoring updates after logout.
 func (s *Screen) queue(update func()) {
 	if s.ctx.Err() != nil {
 		return

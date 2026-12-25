@@ -1,3 +1,6 @@
+// [DEMO FLOW 1 - TUI LOGIN / REGISTER SCREEN]
+// Sends POST /api/auth/register or POST /api/auth/login on a background goroutine so the terminal
+// never freezes, then delivers the returned JWT back to shell.showSession via QueueUpdateDraw.
 package accounts
 
 import (
@@ -15,6 +18,7 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 	feedback := tview.NewTextView().SetWrap(true)
 	form := tview.NewForm().AddFormItem(username).AddFormItem(password)
 	form.SetBorder(true).SetTitle(" Login / Register ")
+	// busy guards against duplicate in-flight submissions if the user presses Enter twice.
 	busy := false
 	submit := func(path string, login bool) {
 		if busy {
@@ -23,6 +27,7 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 		input := contract.Credentials{Username: username.GetText(), Password: password.GetText()}
 		busy = true
 		feedback.SetText("Contacting backend…")
+		// Run HTTP I/O off the tview event loop; marshal UI updates back via QueueUpdateDraw.
 		go func() {
 			var response contract.LoginResponse
 			var output any
@@ -43,6 +48,7 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 					return
 				}
 				if login {
+					// Clear password input before handing the JWT to shell.showSession.
 					password.SetText("")
 					onLogin(response.Token)
 					return

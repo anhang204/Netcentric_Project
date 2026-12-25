@@ -1,3 +1,6 @@
+// [DEMO FLOW 1 - JWT ISSUANCE & VERIFICATION]
+// Shared across all 4 backend transports: HTTP REST, WebSocket /ws, TCP :9090, and UDP :9091.
+// Each login receives a unique SessionID (sid) so TCP can route updates only to sibling logins.
 package accounts
 
 import (
@@ -21,6 +24,7 @@ type claims struct {
 	jwt.RegisteredClaims
 }
 
+// NewTokens requires >= 32 bytes (256-bit entropy) for HMAC-SHA256 signing.
 func NewTokens(secret string) (*Tokens, error) {
 	if len(secret) < 32 {
 		return nil, errors.New("JWT_SECRET must have at least 32 bytes")
@@ -28,6 +32,7 @@ func NewTokens(secret string) (*Tokens, error) {
 	return &Tokens{secret: []byte(secret)}, nil
 }
 
+// Issue mints an 8-hour HS256 JWT containing user ID (sub), username, and a fresh 16-byte random sid.
 func (t *Tokens) Issue(userID int64, username string) (string, error) {
 	var sessionID [16]byte
 	if _, err := rand.Read(sessionID[:]); err != nil {
@@ -47,6 +52,8 @@ func (t *Tokens) Issue(userID int64, username string) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, data).SignedString(t.secret)
 }
 
+// Verify strictly pins HS256 (prevents alg=none / algorithm confusion), issuer "mangahub",
+// and required exp claim, returning a trusted contract.Identity including ExpiresAt for socket deadlines.
 func (t *Tokens) Verify(encoded string) (contract.Identity, error) {
 	var data claims
 	token, err := jwt.ParseWithClaims(encoded, &data, func(_ *jwt.Token) (any, error) {

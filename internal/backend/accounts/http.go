@@ -1,3 +1,6 @@
+// [DEMO FLOW 1 - ACCOUNTS: REGISTER, LOGIN & JWT MIDDLEWARE]
+// Handles POST /api/auth/register, POST /api/auth/login, and Bearer JWT protection for HTTP/WS routes.
+// Passwords are stored exclusively as salted bcrypt hashes in users.db.
 package accounts
 
 import (
@@ -21,6 +24,8 @@ type Handler struct {
 	Tokens *Tokens
 }
 
+// credentials validates JSON body and length bounds.
+// Note: password upper limit is 72 bytes because bcrypt's Blowfish input limit is 72 bytes.
 func credentials(c *gin.Context) (contract.Credentials, bool) {
 	var input contract.Credentials
 	if err := httpjson.Read(c, &input); err != nil {
@@ -35,6 +40,8 @@ func credentials(c *gin.Context) (contract.Credentials, bool) {
 	return input, true
 }
 
+// Register hashes the password with bcrypt and inserts atomically using ON CONFLICT DO NOTHING
+// (avoids TOCTOU race conditions between concurrent registrations of the same username -> HTTP 409).
 func (h Handler) Register(c *gin.Context) {
 	input, ok := credentials(c)
 	if !ok {
@@ -64,6 +71,8 @@ func (h Handler) Register(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"username": input.Username})
 }
 
+// Login verifies the stored bcrypt hash and issues a signed HS256 JWT with a fresh SessionID (sid).
+// Both unknown usernames and wrong passwords return the same HTTP 401 message to prevent enumeration.
 func (h Handler) Login(c *gin.Context) {
 	input, ok := credentials(c)
 	if !ok {
@@ -88,6 +97,8 @@ func (h Handler) Login(c *gin.Context) {
 	c.JSON(http.StatusOK, contract.LoginResponse{Token: encoded})
 }
 
+// RequireUser middleware parses "Authorization: Bearer <jwt>", verifies signature & expiry,
+// and attaches the trusted contract.Identity to Gin context (or aborts with HTTP 401).
 func (t *Tokens) RequireUser() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		parts := strings.Fields(c.GetHeader("Authorization"))

@@ -1,3 +1,6 @@
+// [DEMO FLOW 5 - TUI DISCUSSION SCREEN (F3)]
+// Interactive room chat UI. Connects to ws://<API_ADDR>/ws only when the user clicks "Join room".
+// Incoming WebSocket messages render in the transcript asynchronously while the user keeps typing.
 package chat
 
 import (
@@ -46,6 +49,8 @@ func NewScreen(app *tview.Application, ctx context.Context, wsURL, token string,
 
 func (s *Screen) View() tview.Primitive { return s.view }
 
+// join cancels any prior room connection, queues the initial "join" frame, and starts a fresh WS goroutine.
+// Acting as both "switch room" and "reconnect" guarantees stale messages from an old room cannot bleed over.
 func (s *Screen) join() {
 	room := strings.TrimSpace(s.roomInput.GetText())
 	if room == "" || len(room) > 32 {
@@ -67,6 +72,7 @@ func (s *Screen) join() {
 	go s.run(ctx, cancel, s.out)
 }
 
+// send enqueues a chat message non-blockingly onto s.out for the dedicated WS writer goroutine.
 func (s *Screen) send() {
 	if s.room == "" {
 		s.feedback.SetText("Join a room before sending a message.")
@@ -85,6 +91,7 @@ func (s *Screen) send() {
 	}
 }
 
+// show handles server-confirmed room events ("joined", "chat", "error") on the tview event loop.
 func (s *Screen) show(msg contract.ChatMessage) {
 	switch msg.Type {
 	case "joined":

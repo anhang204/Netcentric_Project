@@ -1,3 +1,9 @@
+// [DEMO FLOW 4 - UDP CHAPTER RELEASE ALERT SERVER (:9091)]
+// Connectionless soft-state pub/sub over UDP:
+//   - Clients send authenticated subscribe/unsubscribe JSON datagrams from their listening socket.
+//   - Server keys subscriptions by actual packet source address (remote.String()) with a 90s lease
+//     (capped at JWT expiry). Clients renew every 30s.
+//   - On catalog release, Publish broadcasts one best-effort JSON datagram per active subscriber.
 package alerts
 
 import (
@@ -57,13 +63,16 @@ func (s *Server) Close() error {
 	return err
 }
 
+// serve runs in a background goroutine processing subscribe and unsubscribe datagrams.
 func (s *Server) serve() {
 	buffer := make([]byte, 2048)
 	for {
+		// Step 1: Read one complete UDP datagram along with the sender's actual source IP:port.
 		n, remote, err := s.conn.ReadFromUDP(buffer)
 		if err != nil {
 			return
 		}
+		// Step 2: Silently drop malformed packets or invalid/expired JWTs (prevents UDP amplification attacks).
 		var message Message
 		if json.Unmarshal(buffer[:n], &message) != nil || message.Type != "subscribe" && message.Type != "unsubscribe" {
 			continue
@@ -72,6 +81,7 @@ func (s *Server) serve() {
 		if err != nil || !identity.ExpiresAt.After(time.Now()) {
 			continue
 		}
+		// Step 3: Handle unsubscribe only when source address, userID, and sessionID all match.
 		key := remote.String()
 		if message.Type == "unsubscribe" {
 			s.mu.Lock()
@@ -81,6 +91,7 @@ func (s *Server) serve() {
 			s.mu.Unlock()
 			continue
 		}
+		// Step 4: Upsert subscription with TTL = min(now + 90s, JWT ExpiresAt) and reply with ACK.
 		expires := time.Now().Add(subscriptionTTL)
 		if identity.ExpiresAt.Before(expires) {
 			expires = identity.ExpiresAt
@@ -94,12 +105,15 @@ func (s *Server) serve() {
 }
 
 // Publish sends best-effort chapter alerts to current subscriptions.
+// Called by releases.Handler.Release only after catalog.db has committed the new chapter total.
 func (s *Server) Publish(manga contract.Manga) {
 	data, err := json.Marshal(Message{Type: "new_chapter", MangaID: manga.ID, Chapter: manga.TotalChapters})
 	if err != nil {
 		return
 	}
 	now := time.Now()
+	// Snapshot active addresses under the lock and lazily evict expired entries.
+	// Unlock BEFORE WriteToUDP so network I/O never blocks incoming subscriptions.
 	s.mu.Lock()
 	addresses := make([]*net.UDPAddr, 0, len(s.subs))
 	for key, sub := range s.subs {
@@ -110,6 +124,7 @@ func (s *Server) Publish(manga contract.Manga) {
 		addresses = append(addresses, sub.address)
 	}
 	s.mu.Unlock()
+	// Best-effort fan-out: a closed or unreachable receiver does not affect other subscribers.
 	for _, address := range addresses {
 		_, _ = s.conn.WriteToUDP(data, address)
 	}

@@ -1,3 +1,6 @@
+// [DEMO FLOW 2 & 6 - DISCOVERY HTTP ROUTES -> gRPC CATALOG]
+// Bridges TUI Discover screen (GET /api/manga?q=..., GET /api/manga/:id) to cmd/catalog via gRPC.
+// Maps catalog downtime/timeouts cleanly to JSON HTTP 503 (catalog_unavailable).
 package discovery
 
 import (
@@ -24,6 +27,7 @@ func RegisterRoutes(router *gin.Engine, catalog Catalog) {
 	router.GET("/api/manga/:id", h.Get)
 }
 
+// Search forwards the query string to catalogclient.SearchManga (empty q lists all 30 manga).
 func (h Handler) Search(c *gin.Context) {
 	if h.Catalog == nil {
 		httpjson.Error(c, http.StatusServiceUnavailable, "catalog_unavailable", "The manga catalog is unavailable.")
@@ -37,6 +41,7 @@ func (h Handler) Search(c *gin.Context) {
 	c.JSON(http.StatusOK, contractMangaList{Items: items})
 }
 
+// Get validates manga ID format before calling catalogclient.GetManga (unknown ID -> HTTP 404).
 func (h Handler) Get(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	if id == "" || len(id) > 128 || strings.Contains(id, "/") {
@@ -59,6 +64,7 @@ type contractMangaList struct {
 	Items []contract.Manga `json:"items"`
 }
 
+// catalogError translates domain errors from catalogclient into consistent HTTP error codes.
 func catalogError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, contract.ErrInvalidCatalogInput):

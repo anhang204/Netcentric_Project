@@ -1,3 +1,6 @@
+// [DEMO FLOW 4 - TUI ALERTS SCREEN (F4)]
+// Displays incoming best-effort UDP new_chapter alerts (capped at the latest 100 items)
+// and shows live UDP subscription status ("Waiting...", "Subscribed", "Renewing...").
 package notifications
 
 import (
@@ -26,6 +29,7 @@ func (s *Screen) View() *tview.Flex { return s.view }
 
 func (s *Screen) SetConnection(status string) { s.feedback.SetText("UDP: " + status) }
 
+// Add appends a new_chapter alert on the tview UI loop, evicting the oldest item past 100 entries.
 func (s *Screen) Add(message Message) {
 	if s.list.GetItemCount() >= 100 {
 		s.list.RemoveItem(0)

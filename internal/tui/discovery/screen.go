@@ -1,3 +1,7 @@
+// [DEMO FLOW 2 & 6 - TUI DISCOVER SCREEN (F1)]
+// Calls GET /api/manga?q=... (-> Gin -> gRPC Catalog), displays full manga details, and forwards
+// the selected manga to library.Screen.Add (POST /api/library). Also surfaces HTTP 503 cleanly
+// when cmd/catalog is stopped during the outage demo.
 package discovery
 
 import (
@@ -44,6 +48,7 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 	})
 	form := tview.NewForm().AddFormItem(s.query)
 	form.AddButton("Search", search).AddButton("Add selected to library", s.add)
+	// Keyboard navigation inside results list: Enter adds selected manga; Esc returns to search form.
 	s.list.SetInputCapture(func(key *tcell.EventKey) *tcell.EventKey {
 		switch key.Key() {
 		case tcell.KeyEnter:
@@ -65,6 +70,7 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 
 func (s *Screen) View() tview.Primitive { return s.view }
 
+// search queries GET /api/manga?q=... in a background goroutine and updates the list via QueueUpdateDraw.
 func (s *Screen) search() {
 	query := url.QueryEscape(strings.TrimSpace(s.query.GetText()))
 	s.feedback.SetText("Searching catalog…")
@@ -83,9 +89,11 @@ func (s *Screen) search() {
 			s.items = result.Items
 			s.list.Clear()
 			for _, item := range s.items {
+				// tview.Escape prevents bracketed text in titles/authors from being parsed as color tags.
 				s.list.AddItem(tview.Escape(item.Title), tview.Escape(item.Author+" · "+item.Status), 0, nil)
 			}
 			if err != nil {
+				// Displays controlled errors such as HTTP 503 when Catalog is stopped.
 				s.feedback.SetText(err.Error())
 				s.details.SetText("")
 			} else if len(s.items) == 0 {
@@ -94,6 +102,7 @@ func (s *Screen) search() {
 			} else {
 				s.feedback.SetText(fmt.Sprintf("Found %d manga. Use arrows to select, Enter to add, or Esc to search again.", len(s.items)))
 				s.showDetails(0)
+				// Automatically move keyboard focus to search results so arrow keys + Enter work immediately.
 				if s.view.HasFocus() {
 					s.app.SetFocus(s.list)
 				}
@@ -102,6 +111,7 @@ func (s *Screen) search() {
 	}()
 }
 
+// showDetails renders all 7 required catalog fields for the highlighted manga.
 func (s *Screen) showDetails(index int) {
 	if index < 0 || index >= len(s.items) {
 		s.details.SetText("")
@@ -114,6 +124,7 @@ func (s *Screen) showDetails(index int) {
 	s.details.SetText(text)
 }
 
+// add delegates adding the selected manga to library.Screen.Add (POST /api/library).
 func (s *Screen) add() {
 	index := s.list.GetCurrentItem()
 	if index < 0 || index >= len(s.items) {

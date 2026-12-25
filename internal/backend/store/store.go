@@ -1,3 +1,6 @@
+// [DEMO FLOW 0 - BACKEND USER SQLITE STORAGE]
+// Owned exclusively by cmd/backend. Opens users.db and applies embedded schema.sql
+// (users + user_library tables). Keeps backend data strictly separated from catalog.db.
 package store
 
 import (
@@ -27,13 +30,15 @@ func Open(path string) (*sql.DB, error) {
 	if !strings.HasPrefix(uri.Path, "/") {
 		uri.Path = "/" + uri.Path
 	}
+	// Enable SQLite foreign keys (OFF by default in SQLite) and 5s busy timeout.
 	uri.RawQuery = "_foreign_keys=on&_busy_timeout=5000"
 	db, err := sql.Open("sqlite3", uri.String())
 	if err != nil {
 		return nil, err
 	}
-	// One connection is enough for the local demo and serializes SQLite writes.
+	// One connection is enough for the local demo and serializes SQLite writes (prevents SQLITE_BUSY).
 	db.SetMaxOpenConns(1)
+	// Idempotently initialize users and user_library tables (CREATE TABLE IF NOT EXISTS).
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize users database: %w", err)
