@@ -1,6 +1,6 @@
-// [DEMO FLOW 5 - TUI DISCUSSION SCREEN (F3)]
-// Interactive room chat UI. Connects to ws://<API_ADDR>/ws only when the user clicks "Join room".
-// Incoming WebSocket messages render in the transcript asynchronously while the user keeps typing.
+// [LUỒNG DEMO 5 - MÀN HÌNH THẢO LUẬN DISCUSSION (F3)]
+// Giao diện chat phòng tương tác. Chỉ mở kết nối ws://<API_ADDR>/ws khi người dùng bấm "Join room".
+// Tin nhắn WebSocket từ người khác đổ vào khung chat bất đồng bộ trong khi người dùng vẫn gõ bình thường.
 package chat
 
 import (
@@ -49,8 +49,8 @@ func NewScreen(app *tview.Application, ctx context.Context, wsURL, token string,
 
 func (s *Screen) View() tview.Primitive { return s.view }
 
-// join cancels any prior room connection, queues the initial "join" frame, and starts a fresh WS goroutine.
-// Acting as both "switch room" and "reconnect" guarantees stale messages from an old room cannot bleed over.
+// join hủy kết nối phòng cũ (nếu có), xếp sẵn gói "join" vào channel và bật goroutine WebSocket mới.
+// Vừa dùng để đổi phòng vừa đóng vai trò nút Reconnect, đảm bảo tin nhắn trễ từ phòng cũ không lọt sang phòng mới.
 func (s *Screen) join() {
 	room := strings.TrimSpace(s.roomInput.GetText())
 	if room == "" || len(room) > 32 {
@@ -72,7 +72,7 @@ func (s *Screen) join() {
 	go s.run(ctx, cancel, s.out)
 }
 
-// send enqueues a chat message non-blockingly onto s.out for the dedicated WS writer goroutine.
+// send đẩy tin nhắn vào channel s.out không chặn (non-blocking) để goroutine ghi WebSocket gửi lên server.
 func (s *Screen) send() {
 	if s.room == "" {
 		s.feedback.SetText("Join a room before sending a message.")
@@ -91,7 +91,7 @@ func (s *Screen) send() {
 	}
 }
 
-// show handles server-confirmed room events ("joined", "chat", "error") on the tview event loop.
+// show xử lý các sự kiện server trả về ("joined", "chat", "error") ngay trên UI event loop của tview.
 func (s *Screen) show(msg contract.ChatMessage) {
 	switch msg.Type {
 	case "joined":

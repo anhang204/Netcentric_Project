@@ -1,6 +1,6 @@
-// [DEMO FLOW 3 & 7 - TUI TCP PROGRESS CLIENT (:9090)]
-// Connects to Backend TCP :9090 right after login, authenticates with a newline-delimited JWT frame,
-// receives live progress_updated pushes from sibling logins, and auto-reconnects + reloads on drops.
+// [LUỒNG DEMO 3 & 7 - CLIENT TCP NHẬN TIẾN ĐỘ ĐỌC CỦA TUI (:9090)]
+// Kết nối tới cổng TCP :9090 của Backend ngay sau đăng nhập, xác thực bằng 1 dòng JSON JWT kết thúc bằng '\n',
+// nhận đẩy trực tiếp progress_updated từ các thiết bị cùng tài khoản, và tự kết nối lại + reload HTTP khi rớt mạng.
 package library
 
 import (
@@ -17,16 +17,16 @@ import (
 
 var errAuthRejected = errors.New("progress authentication rejected")
 
-// RunTCP runs in a background goroutine for the lifetime of the login session.
+// RunTCP chạy trên goroutine nền suốt vòng đời của một phiên đăng nhập.
 func (s *Screen) RunTCP(address string) {
-	// Initial HTTP reload so the user sees their saved library immediately even if TCP is still connecting.
+	// Gọi reload HTTP ngay lập tức để người dùng thấy thư viện của mình dù TCP chưa kịp kết nối.
 	go s.reload()
 	for s.ctx.Err() == nil {
 		if s.connection != nil {
 			s.queue(func() { s.connection("Connecting") })
 		}
 		err := s.receive(address)
-		// If the backend explicitly rejected the JWT (e.g. token expired), stop reconnecting and prompt re-login.
+		// Nếu backend trả auth_rejected (ví dụ JWT đã hết hạn), dừng reconnect và nhắc đăng nhập lại.
 		if errors.Is(err, errAuthRejected) {
 			s.queue(func() {
 				if s.connection != nil {
@@ -44,7 +44,7 @@ func (s *Screen) RunTCP(address string) {
 				s.feedback.SetText("Progress connection interrupted. Reconnecting…")
 			}
 		})
-		// Back off 2 seconds before reconnecting, aborting immediately on Logout (s.ctx.Done()).
+		// Chờ 2 giây trước khi tự động nối lại TCP; thoát ngay lập tức nếu Logout hủy s.ctx.
 		select {
 		case <-s.ctx.Done():
 			return
@@ -53,19 +53,19 @@ func (s *Screen) RunTCP(address string) {
 	}
 }
 
-// receive runs one TCP connection lifecycle: dial -> auth handshake -> HTTP reconcile -> read push loop.
+// receive thực hiện trọn 1 vòng kết nối TCP: dial -> bắt tay auth -> đồng bộ bù HTTP -> vòng lặp đọc push.
 func (s *Screen) receive(address string) error {
-	// Step 1: Dial backend TCP :9090 with 3s connect timeout.
+	// Bước 1: Mở kết nối TCP tới :9090 với connect timeout 3s.
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	conn, err := dialer.DialContext(s.ctx, "tcp", address)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	// Bind socket closure to session context so Logout unblocks ReadSlice('\n') immediately.
+	// Gắn việc đóng socket vào s.ctx để khi bấm Logout thì thoát ngay khỏi lệnh ReadSlice('\n') đang block.
 	stop := context.AfterFunc(s.ctx, func() { conn.Close() })
 	defer stop()
-	// Step 2: Send {"type":"auth","token":"<jwt>"}\n and wait up to 5s for auth_ok / auth_rejected.
+	// Bước 2: Gửi {"type":"auth","token":"<jwt>"}\n và chờ phản hồi auth_ok / auth_rejected trong tối đa 5s.
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	if err := json.NewEncoder(conn).Encode(contract.TCPAuth{Type: "auth", Token: s.token}); err != nil {
 		return err
@@ -82,14 +82,14 @@ func (s *Screen) receive(address string) error {
 	if auth.Type != "auth_ok" {
 		return fmt.Errorf("unexpected TCP authentication reply")
 	}
-	// Step 3: Clear handshake deadline and reconcile via HTTP GET /api/library to recover any updates
-	// committed while TCP was disconnected (version check in accept() keeps this idempotent).
+	// Bước 3: Gỡ deadline bắt tay và gọi GET /api/library để đồng bộ bù các thay đổi xảy ra lúc TCP bị ngắt
+	// (an toàn/idempotent nhờ hàm accept() so sánh Version).
 	conn.SetDeadline(time.Time{})
 	if s.connection != nil {
 		s.queue(func() { s.connection("Connected") })
 	}
 	go s.reload()
-	// Step 4: Continuously read newline-delimited progress_updated JSON frames pushed by sibling sessions.
+	// Bước 4: Đọc liên tục từng khung JSON kết thúc bằng '\n' được server đẩy sang từ phiên khác cùng tài khoản.
 	for {
 		line, err := frames.ReadSlice('\n')
 		if err != nil {
@@ -99,7 +99,7 @@ func (s *Screen) receive(address string) error {
 		if json.Unmarshal(line, &event) != nil || event.Type != "progress_updated" {
 			continue
 		}
-		// Apply on the tview UI loop only if event.Version is newer than local state.
+		// Đẩy lên UI event loop và chỉ vẽ lại khi event.Version lớn hơn version đang lưu trên máy này.
 		s.queue(func() {
 			entry := contract.LibraryEntry{
 				MangaID: event.MangaID, CurrentChapter: event.Chapter, Status: event.Status,

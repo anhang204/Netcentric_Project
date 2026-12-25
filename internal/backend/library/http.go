@@ -1,8 +1,8 @@
-// [DEMO FLOW 2, 3 & 6 - PERSONAL LIBRARY HTTP HANDLERS]
-// Serves GET /api/library, POST /api/library, and PUT /api/library/:mangaId/progress.
-// Always scopes reads/writes to the JWT's verified UserID (never trusts client-supplied user IDs).
-// Calls gRPC Catalog ONLY when validating a new manga ID or a chapter upper bound; reads and
-// status-only edits keep working directly against users.db even during a Catalog outage.
+// [LUỒNG DEMO 2, 3 & 6 - HANDLER HTTP THƯ VIỆN CÁ NHÂN]
+// Phục vụ GET /api/library, POST /api/library và PUT /api/library/:mangaId/progress.
+// Mọi thao tác đọc/ghi đều lọc theo UserID đã xác thực từ JWT (tuyệt đối không tin user_id từ body).
+// Chỉ gọi gRPC Catalog khi cần kiểm tra truyện mới hoặc trần chapter; việc đọc thư viện và sửa
+// trạng thái (status-only) vẫn chạy trực tiếp trên users.db ngay cả khi Catalog bị tắt.
 package library
 
 import (
@@ -19,7 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Catalog is the small part of Vy's gRPC adapter needed by the library.
+// Catalog là phần interface tối giản của gRPC adapter mà package library cần dùng (dễ mock khi unit test).
 type Catalog interface {
 	GetManga(ctx context.Context, id string) (contract.Manga, error)
 }
@@ -30,7 +30,7 @@ type Handler struct {
 	Publish func(contract.Identity, contract.LibraryEntry)
 }
 
-// List reads only from users.db, so My Library remains usable even when cmd/catalog is offline.
+// List chỉ đọc từ users.db nên My Library vẫn hoạt động bình thường khi cmd/catalog bị tắt.
 func (h Handler) List(c *gin.Context) {
 	entries, err := h.list(c.Request.Context(), accounts.User(c).UserID)
 	if err != nil {
@@ -40,8 +40,8 @@ func (h Handler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, contract.LibraryList{Items: entries})
 }
 
-// Add verifies the manga exists in Catalog via gRPC GetManga (application-level referential integrity)
-// before inserting a starter row (chapter 0, plan-to-read, version 1) into users.db.
+// Add xác nhận manga tồn tại trong Catalog qua gRPC GetManga (toàn vẹn tham chiếu ở tầng ứng dụng)
+// trước khi chèn dòng khởi đầu (chapter 0, plan-to-read, version 1) vào users.db.
 func (h Handler) Add(c *gin.Context) {
 	var input contract.AddMangaRequest
 	if err := httpjson.Read(c, &input); err != nil {
@@ -49,11 +49,11 @@ func (h Handler) Add(c *gin.Context) {
 		return
 	}
 	input.MangaID = strings.TrimSpace(input.MangaID)
-	// Step 1: Confirm manga_id exists in the separate catalog service.
+	// Bước 1: Xác nhận manga_id có thật trong dịch vụ Catalog riêng biệt.
 	if _, ok := h.findManga(c, input.MangaID); !ok {
 		return
 	}
-	// Step 2: Insert into user_library (duplicate -> HTTP 409).
+	// Bước 2: Chèn vào user_library (nếu đã có sẵn -> trả HTTP 409).
 	entry, err := h.add(c.Request.Context(), accounts.User(c).UserID, input.MangaID)
 	if errors.Is(err, errDuplicate) {
 		httpjson.Error(c, http.StatusConflict, "duplicate_entry", "This manga is already in your library.")
@@ -66,19 +66,19 @@ func (h Handler) Add(c *gin.Context) {
 	c.JSON(http.StatusCreated, entry)
 }
 
-// Update handles partial progress saves (chapter and/or status).
-// Flow: validate input -> check catalog upper bound (only if chapter changed) ->
-// commit atomic SQLite UPDATE (version+1) -> publish TCP progress_updated -> return HTTP 200.
+// Update xử lý cập nhật tiến độ từng phần (chapter và/hoặc status).
+// Luồng: kiểm tra input -> gọi gRPC kiểm tra trần chapter (chỉ khi sửa chapter) ->
+// commit SQLite nguyên tử (COALESCE + version+1) -> đẩy TCP progress_updated -> trả HTTP 200.
 func (h Handler) Update(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("mangaId"))
 	var input contract.UpdateProgressRequest
-	// Step 1: Decode bounded JSON (rejects unknown fields) and require at least one field.
+	// Bước 1: Đọc JSON có giới hạn (cấm trường lạ) và bắt buộc có ít nhất 1 trường thay đổi.
 	err := httpjson.Read(c, &input)
 	if err != nil || !validID(id) || (input.CurrentChapter == nil && input.Status == nil) {
 		httpjson.Error(c, http.StatusBadRequest, "invalid_input", "Provide a chapter or a reading status.")
 		return
 	}
-	// Step 2: Validate status enum when provided.
+	// Bước 2: Kiểm tra giá trị status thuộc 1 trong 3 trạng thái hợp lệ nếu có gửi lên.
 	if input.Status != nil {
 		switch *input.Status {
 		case contract.PlanToRead, contract.Reading, contract.Completed:
@@ -87,8 +87,8 @@ func (h Handler) Update(c *gin.Context) {
 			return
 		}
 	}
-	// Step 3: Validate chapter against Catalog total_chapters ONLY when current_chapter is edited.
-	// Skipping gRPC on status-only edits allows status updates to succeed during a Catalog outage.
+	// Bước 3: Chỉ kiểm tra trần total_chapters qua gRPC khi người dùng sửa current_chapter.
+	// Bỏ qua gRPC lúc sửa status-only giúp người dùng vẫn đổi trạng thái được kể cả khi Catalog đang sập!
 	if input.CurrentChapter != nil {
 		if *input.CurrentChapter < 0 {
 			httpjson.Error(c, http.StatusBadRequest, "invalid_chapter", "Chapter must be zero or higher.")
@@ -103,8 +103,8 @@ func (h Handler) Update(c *gin.Context) {
 			return
 		}
 	}
-	// Step 4: Commit atomic partial update (COALESCE + version+1) scoped to JWT UserID.
-	// Failed writes (e.g. 404 entry_not_found) return early and emit zero TCP events.
+	// Bước 4: Commit lệnh cập nhật từng phần nguyên tử (COALESCE + version+1) giới hạn theo UserID của JWT.
+	// Mọi lỗi ghi (ví dụ chưa có truyện -> 404) đều dừng tại đây và KHÔNG bắn bất kỳ sự kiện TCP nào.
 	user := accounts.User(c)
 	entry, err := h.update(c.Request.Context(), user.UserID, id, input)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -115,8 +115,8 @@ func (h Handler) Update(c *gin.Context) {
 		libraryError(c, err)
 		return
 	}
-	// Step 5: ONLY after SQLite commits, push progress_updated over TCP to sibling sessions
-	// (same UserID, different SessionID). The caller TUI uses the HTTP 200 JSON response below.
+	// Bước 5: CHỈ SAU KHI SQLite commit xong mới phát TCP progress_updated tới các phiên cùng tài khoản
+	// (cùng UserID, khác SessionID). Riêng TUI vừa bấm Save sẽ nhận bản ghi mới từ chính HTTP 200 bên dưới.
 	if h.Publish != nil {
 		h.Publish(user, entry)
 	}

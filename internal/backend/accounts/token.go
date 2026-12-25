@@ -1,6 +1,6 @@
-// [DEMO FLOW 1 - JWT ISSUANCE & VERIFICATION]
-// Shared across all 4 backend transports: HTTP REST, WebSocket /ws, TCP :9090, and UDP :9091.
-// Each login receives a unique SessionID (sid) so TCP can route updates only to sibling logins.
+// [LUỒNG DEMO 1 - CẤP PHÁT & XÁC THỰC JWT]
+// Dùng chung trên cả 4 giao thức của backend: HTTP REST, WebSocket /ws, TCP :9090 và UDP :9091.
+// Mỗi lần đăng nhập tạo 1 SessionID (sid) ngẫu nhiên để TCP biết chỉ đẩy update tới phiên còn lại.
 package accounts
 
 import (
@@ -24,7 +24,7 @@ type claims struct {
 	jwt.RegisteredClaims
 }
 
-// NewTokens requires >= 32 bytes (256-bit entropy) for HMAC-SHA256 signing.
+// NewTokens yêu cầu khóa bí mật tối thiểu 32 bytes (đủ 256-bit entropy cho HMAC-SHA256).
 func NewTokens(secret string) (*Tokens, error) {
 	if len(secret) < 32 {
 		return nil, errors.New("JWT_SECRET must have at least 32 bytes")
@@ -32,7 +32,7 @@ func NewTokens(secret string) (*Tokens, error) {
 	return &Tokens{secret: []byte(secret)}, nil
 }
 
-// Issue mints an 8-hour HS256 JWT containing user ID (sub), username, and a fresh 16-byte random sid.
+// Issue tạo JWT HS256 có hạn 8 giờ chứa userID (sub), username và 16 byte ngẫu nhiên sid từ crypto/rand.
 func (t *Tokens) Issue(userID int64, username string) (string, error) {
 	var sessionID [16]byte
 	if _, err := rand.Read(sessionID[:]); err != nil {
@@ -52,8 +52,8 @@ func (t *Tokens) Issue(userID int64, username string) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, data).SignedString(t.secret)
 }
 
-// Verify strictly pins HS256 (prevents alg=none / algorithm confusion), issuer "mangahub",
-// and required exp claim, returning a trusted contract.Identity including ExpiresAt for socket deadlines.
+// Verify khóa cứng thuật toán HS256 (chống tấn công alg=none / algorithm confusion), kiểm tra issuer "mangahub"
+// và bắt buộc có hạn exp, trả về contract.Identity kèm ExpiresAt để đặt read deadline cho socket TCP/WS.
 func (t *Tokens) Verify(encoded string) (contract.Identity, error) {
 	var data claims
 	token, err := jwt.ParseWithClaims(encoded, &data, func(_ *jwt.Token) (any, error) {

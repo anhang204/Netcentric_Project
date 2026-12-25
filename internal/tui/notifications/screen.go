@@ -1,6 +1,6 @@
-// [DEMO FLOW 4 - TUI ALERTS SCREEN (F4)]
-// Displays incoming best-effort UDP new_chapter alerts (capped at the latest 100 items)
-// and shows live UDP subscription status ("Waiting...", "Subscribed", "Renewing...").
+// [LUỒNG DEMO 4 - MÀN HÌNH THÔNG BÁO ALERTS (F4)]
+// Hiển thị các gói thông báo ra chapter mới nhận qua UDP (giữ tối đa 100 mục mới nhất)
+// và hiện trạng thái đăng ký UDP ("Waiting...", "Subscribed", "Renewing...").
 package notifications
 
 import (
@@ -29,7 +29,7 @@ func (s *Screen) View() *tview.Flex { return s.view }
 
 func (s *Screen) SetConnection(status string) { s.feedback.SetText("UDP: " + status) }
 
-// Add appends a new_chapter alert on the tview UI loop, evicting the oldest item past 100 entries.
+// Add chèn 1 thông báo new_chapter trên UI event loop, tự xóa mục cũ nhất nếu đã đủ 100 dòng.
 func (s *Screen) Add(message Message) {
 	if s.list.GetItemCount() >= 100 {
 		s.list.RemoveItem(0)

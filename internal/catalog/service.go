@@ -1,6 +1,6 @@
-// [DEMO FLOW 2, 3 & 4 - gRPC SERVER IMPLEMENTATION]
-// Receives unary Protobuf RPCs from Gin's catalogclient, delegates to catalog.Store (catalog.db),
-// and translates store errors into standard gRPC status codes (InvalidArgument, NotFound, Internal).
+// [LUỒNG DEMO 2, 3 & 4 - TRIỂN KHAI gRPC SERVER]
+// Tiếp nhận các cuộc gọi unary Protobuf từ catalogclient của Gin, gọi xuống catalog.Store (catalog.db),
+// rồi dịch lỗi lưu trữ sang mã trạng thái gRPC chuẩn (InvalidArgument, NotFound, Internal).
 package catalog
 
 import (
@@ -19,7 +19,7 @@ type Service struct {
 
 func NewService(store *Store) *Service { return &Service{store: store} }
 
-// SearchManga handles Discover searches (GET /api/manga?q=...).
+// SearchManga phục vụ tìm kiếm ở màn hình Discover (GET /api/manga?q=...).
 func (s *Service) SearchManga(ctx context.Context, request *catalogpb.SearchMangaRequest) (*catalogpb.SearchMangaResponse, error) {
 	if request == nil {
 		return nil, status.Error(codes.InvalidArgument, "search request is required")
@@ -35,7 +35,7 @@ func (s *Service) SearchManga(ctx context.Context, request *catalogpb.SearchMang
 	return response, nil
 }
 
-// GetManga handles Discover details (GET /api/manga/:id) and Library add/chapter-limit checks.
+// GetManga phục vụ xem chi tiết truyện (GET /api/manga/:id) và kiểm tra trần chapter của Library.
 func (s *Service) GetManga(ctx context.Context, request *catalogpb.GetMangaRequest) (*catalogpb.Manga, error) {
 	if request == nil {
 		return nil, status.Error(codes.InvalidArgument, "manga ID is required")
@@ -47,7 +47,7 @@ func (s *Service) GetManga(ctx context.Context, request *catalogpb.GetMangaReque
 	return toProto(item), nil
 }
 
-// UpdateChapters handles admin chapter releases before the backend broadcasts UDP alerts.
+// UpdateChapters xử lý lệnh phát hành chapter mới từ admin trước khi backend phát thông báo UDP.
 func (s *Service) UpdateChapters(ctx context.Context, request *catalogpb.UpdateChaptersRequest) (*catalogpb.Manga, error) {
 	if request == nil {
 		return nil, status.Error(codes.InvalidArgument, "manga ID and chapter total are required")
@@ -59,7 +59,7 @@ func (s *Service) UpdateChapters(ctx context.Context, request *catalogpb.UpdateC
 	return toProto(item), nil
 }
 
-// storeError maps domain storage errors into typed gRPC status codes for the backend adapter.
+// storeError chuyển lỗi lưu trữ sang mã lỗi gRPC có kiểu rõ ràng để phía backend map sang HTTP status.
 func storeError(err error) error {
 	switch err {
 	case ErrInvalid:

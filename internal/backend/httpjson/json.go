@@ -1,5 +1,5 @@
-// [SHARED BACKEND HELPER - STRICT JSON DECODING & ERROR ENVELOPE]
-// Enforces defensive request parsing across all Gin HTTP handlers.
+// [HÀM HỖ TRỢ BACKEND - ĐỌC JSON NGHIÊM NGẶT & PHẢN HỒI LỖI CHUẨN]
+// Thực thi đọc request phòng thủ (defensive parsing) thống nhất trên mọi handler HTTP của Gin.
 package httpjson
 
 import (
@@ -12,11 +12,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Read decodes exactly one bounded JSON object into value.
-// Security guards:
-//   - MaxBytesReader(16 KB) prevents large-payload memory exhaustion / DoS
-//   - DisallowUnknownFields rejects unexpected fields (e.g. forged user_id in request body)
-//   - Trailing-token check ensures no extra JSON values follow the first object
+// Read giải mã đúng 1 đối tượng JSON có giới hạn dung lượng vào value.
+// 3 lớp bảo vệ quan trọng:
+//   - MaxBytesReader(16 KB): chống tấn công DoS cạn RAM bằng body khổng lồ
+//   - DisallowUnknownFields(): từ chối các trường lạ (ví dụ kẻ xấu chèn giả "user_id" vào JSON body)
+//   - Kiểm tra token thừa phía sau: đảm bảo không nối nhiều JSON object trong 1 body
 func Read(c *gin.Context, value any) error {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
 	decoder := json.NewDecoder(c.Request.Body)
@@ -30,7 +30,7 @@ func Read(c *gin.Context, value any) error {
 	return nil
 }
 
-// Error aborts the Gin chain with the standard {"error":{"code","message"}} JSON format.
+// Error ngắt chuỗi xử lý Gin và trả lỗi JSON chuẩn {"error":{"code","message"}}.
 func Error(c *gin.Context, status int, code, message string) {
 	c.AbortWithStatusJSON(status, contract.ErrorResponse{
 		Error: contract.ErrorDetail{Code: code, Message: message},

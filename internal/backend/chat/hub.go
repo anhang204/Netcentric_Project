@@ -1,10 +1,10 @@
-// [DEMO FLOW 5 - WEBSOCKET ROOM CHAT HUB (GET /ws on :8080)]
-// Full-duplex room discussion held in memory (messages reset on backend restart).
-// Security invariants:
-//   - JWT verified by Gin middleware BEFORE HTTP 101 Upgrade
-//   - Server enforces room membership on every chat send (room isolation)
-//   - Server overwrites msg.Sender from the verified JWT username (anti-spoofing)
-//   - One dedicated writer goroutine per socket obeys gorilla/websocket single-writer rule
+// [LUỒNG DEMO 5 - HUB CHAT PHÒNG QUA WEBSOCKET (GET /ws TRÊN CỔNG :8080)]
+// Chat hai chiều thời gian thực lưu trên RAM (reset khi khởi động lại backend).
+// Các bất biến bảo mật & đồng thời:
+//   - JWT đã được Gin middleware kiểm tra TRƯỚC khi nâng cấp HTTP 101 Upgrade
+//   - Server kiểm tra thành viên phòng trên mọi gói chat (cách ly phòng chat)
+//   - Server luôn ghi đè msg.Sender bằng username từ JWT (chống giả mạo danh tính)
+//   - Mỗi socket có đúng 1 goroutine ghi riêng tuân thủ quy tắc single-writer của gorilla/websocket
 package chat
 
 import (
@@ -34,14 +34,14 @@ func New() *Hub {
 	return &Hub{rooms: make(map[*client]string), upgrader: websocket.Upgrader{HandshakeTimeout: 3 * time.Second}}
 }
 
-// Handle upgrades an already-authenticated HTTP request to WebSocket and runs its read loop.
+// Handle nâng cấp kết nối HTTP đã xác thực lên WebSocket và chạy vòng lặp đọc tin nhắn.
 func (h *Hub) Handle(w http.ResponseWriter, r *http.Request, user contract.Identity) {
-	// Step 1: Perform HTTP 101 Switching Protocols upgrade.
+	// Bước 1: Nâng cấp giao thức HTTP 101 Switching Protocols sang WebSocket.
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
-	// Step 2: Cap incoming frame size (4 KB) and auto-close when JWT expires.
+	// Bước 2: Giới hạn kích thước frame đọc (4 KB) và tự đóng kết nối đúng lúc JWT hết hạn.
 	conn.SetReadLimit(4096)
 	conn.SetReadDeadline(user.ExpiresAt)
 	c := &client{conn: conn, username: user.Username, out: make(chan contract.ChatMessage, 16)}
@@ -51,13 +51,13 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request, user contract.Ident
 		conn.Close()
 		return
 	}
-	// Client starts unjoined (empty room) until it sends a valid "join" message.
+	// Lúc mới kết nối client chưa thuộc phòng nào (chuỗi rỗng) cho đến khi gửi lệnh "join".
 	h.rooms[c] = ""
 	h.mu.Unlock()
 	defer h.remove(c)
-	// Step 3: Start the single dedicated writer goroutine for this WebSocket connection.
+	// Bước 3: Bật goroutine ghi chuyên biệt duy nhất cho kết nối WebSocket này.
 	go h.write(c)
-	// Step 4: Read JSON frames until client disconnects, sends invalid data, or JWT expires.
+	// Bước 4: Đọc liên tục các khung JSON cho đến khi client ngắt, gửi lỗi hoặc hết hạn JWT.
 	for {
 		var msg contract.ChatMessage
 		if err := conn.ReadJSON(&msg); err != nil || !user.ExpiresAt.After(time.Now()) {
@@ -67,7 +67,7 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request, user contract.Ident
 	}
 }
 
-// handleMessage validates join/chat actions under h.mu and broadcasts strictly within one room.
+// handleMessage kiểm tra lệnh join/chat dưới khóa h.mu và phát tin nhắn chặt chẽ trong đúng 1 phòng.
 func (h *Hub) handleMessage(c *client, msg contract.ChatMessage) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -86,7 +86,7 @@ func (h *Hub) handleMessage(c *client, msg contract.ChatMessage) {
 		h.rooms[c] = msg.Room
 		h.send(c, contract.ChatMessage{Type: "joined", Room: msg.Room})
 	case "chat":
-		// Reject sends before joining or targeting a room the client has not joined.
+		// Chặn gửi tin nhắn nếu chưa join phòng hoặc gửi nhầm sang tên phòng khác.
 		if room == "" || msg.Room != room {
 			h.send(c, contract.ChatMessage{Type: "error", Text: "Join that room before sending messages."})
 			return
@@ -95,9 +95,9 @@ func (h *Hub) handleMessage(c *client, msg contract.ChatMessage) {
 			h.send(c, contract.ChatMessage{Type: "error", Text: "Enter a message of 1–500 bytes."})
 			return
 		}
-		// Overwrite sender from JWT identity so clients cannot spoof another username.
+		// Luôn ghi đè người gửi bằng username lấy từ JWT để chặn client giả mạo tên người khác.
 		msg.Sender = c.username
-		// Fan out only to members currently in the exact same room (including echo to sender).
+		// Chỉ gửi cho các thành viên đang ở đúng cùng phòng đó (bao gồm echo lại người gửi).
 		for other, otherRoom := range h.rooms {
 			if room == otherRoom {
 				h.send(other, msg)
@@ -108,8 +108,7 @@ func (h *Hub) handleMessage(c *client, msg contract.ChatMessage) {
 	}
 }
 
-// Called under the hub lock. One writer owns each WebSocket connection.
-// Non-blocking send kicks slow readers instead of stalling the whole chat hub.
+// Gọi dưới khóa h.mu. Gửi không chặn (select/default): nếu client quá chậm đầy buffer 16 sẽ bị ngắt để không làm kẹt cả hub.
 func (h *Hub) send(c *client, msg contract.ChatMessage) {
 	select {
 	case c.out <- msg:
@@ -118,7 +117,7 @@ func (h *Hub) send(c *client, msg contract.ChatMessage) {
 	}
 }
 
-// write drains c.out sequentially (gorilla/websocket forbids concurrent writes on one conn).
+// write rút lần lượt tin nhắn từ c.out để ghi tuần tự (gorilla/websocket cấm nhiều goroutine ghi song song 1 conn).
 func (h *Hub) write(c *client) {
 	defer h.remove(c)
 	for msg := range c.out {
@@ -144,7 +143,7 @@ func (h *Hub) remove(c *client) {
 	h.removeLocked(c)
 }
 
-// removeLocked runs under h.mu so delete(rooms) + close(out) can never race with send().
+// removeLocked luôn chạy dưới khóa h.mu nên delete(rooms) + close(out) không bao giờ đụng độ với send().
 func (h *Hub) removeLocked(c *client) {
 	if _, present := h.rooms[c]; present {
 		delete(h.rooms, c)

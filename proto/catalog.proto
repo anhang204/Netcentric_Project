@@ -1,13 +1,13 @@
-// [SHARED CONTRACT - gRPC / PROTOBUF]
-// Strongly-typed RPC contract between the Gin backend (client) and Catalog service (server).
-// Generated Go stubs live in gen/catalogpb/.
+// [HỢP ĐỒNG CHUNG - gRPC / PROTOBUF]
+// Hợp đồng RPC định kiểu chặt giữa Gin backend (client) và dịch vụ Catalog (server).
+// Mã Go tự sinh (stubs) nằm trong thư mục gen/catalogpb/.
 syntax = "proto3";
 
 package mangahub.catalog.v1;
 
 option go_package = "github.com/anhang204/Netcentric_Project/gen/catalogpb;catalogpb";
 
-// Manga metadata owned by catalog.db.
+// Thông tin một bộ manga được lưu trong catalog.db.
 message Manga {
   string id = 1;
   string title = 2;
@@ -19,7 +19,7 @@ message Manga {
 }
 
 message SearchMangaRequest {
-  string query = 1; // Case-insensitive substring matched against title; empty lists all.
+  string query = 1; // Chuỗi con không phân biệt hoa thường khớp theo title; rỗng sẽ trả toàn bộ.
 }
 
 message SearchMangaResponse {
@@ -27,19 +27,19 @@ message SearchMangaResponse {
 }
 
 message GetMangaRequest {
-  string id = 1; // Stable manga slug ID (e.g. "one-piece").
+  string id = 1; // Mã định danh ổn định của truyện (ví dụ "one-piece").
 }
 
 message UpdateChaptersRequest {
   string id = 1;
-  int32 total_chapters = 2; // Must strictly increase the current stored total.
+  int32 total_chapters = 2; // Phải lớn hơn nghiêm ngặt tổng chapter hiện đang lưu.
 }
 
 service CatalogService {
-  // Used by Discover (GET /api/manga?q=...).
+  // Dùng cho màn hình Discover (GET /api/manga?q=...).
   rpc SearchManga(SearchMangaRequest) returns (SearchMangaResponse);
-  // Used by Discover details (GET /api/manga/:id) and Library add/chapter-limit validation.
+  // Dùng cho xem chi tiết (GET /api/manga/:id) và kiểm tra giới hạn chapter khi thêm/lưu thư viện.
   rpc GetManga(GetMangaRequest) returns (Manga);
-  // Used by Admin release route (POST /api/admin/manga/:id/release) before UDP fan-out.
+  // Dùng cho API phát hành chapter mới (POST /api/admin/manga/:id/release) trước khi phát UDP.
   rpc UpdateChapters(UpdateChaptersRequest) returns (Manga);
 }

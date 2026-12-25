@@ -1,6 +1,6 @@
-// [DEMO FLOW 5 & 7 - TUI WEBSOCKET CHAT CLIENT (/ws)]
-// Manages one authenticated full-duplex WebSocket connection per room join.
-// Separates reading (run) and writing (writeMessages) into two goroutines, and closes cleanly on Logout.
+// [LUỒNG DEMO 5 & 7 - CLIENT WEBSOCKET CHAT CỦA TUI (/ws)]
+// Quản lý 1 kết nối WebSocket hai chiều có xác thực JWT cho mỗi lần vào phòng chat.
+// Tách riêng luồng đọc (run) và luồng ghi (writeMessages) thành 2 goroutine, tự đóng gọn khi Logout.
 package chat
 
 import (
@@ -12,8 +12,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// run dials /ws with Bearer JWT, starts writeMessages, verifies the "joined" reply within 5s,
-// and streams room messages back to the TUI event loop until disconnect, token expiry, or Logout.
+// run kết nối tới /ws kèm Bearer JWT, bật writeMessages, chờ xác nhận "joined" trong 5s,
+// rồi nhận tin nhắn liên tục đưa về UI loop cho tới khi rớt mạng, hết hạn token hoặc Logout.
 func (s *Screen) run(ctx context.Context, cancel context.CancelFunc, out <-chan contract.ChatMessage) {
 	defer cancel()
 	feedback := "Chat disconnected. Select Join room to try again."
@@ -24,7 +24,7 @@ func (s *Screen) run(ctx context.Context, cancel context.CancelFunc, out <-chan 
 			s.connection("Disconnected")
 		}
 	})
-	// Step 1: Dial WebSocket upgrade carrying Bearer JWT (server verifies JWT before HTTP 101 Upgrade).
+	// Bước 1: Mở kết nối WebSocket kèm header Bearer JWT (backend kiểm tra JWT TRƯỚC khi nâng cấp HTTP 101).
 	header := http.Header{"Authorization": {"Bearer " + s.token}}
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, Proxy: http.ProxyFromEnvironment}
 	conn, response, err := dialer.DialContext(ctx, s.url, header)
@@ -40,12 +40,12 @@ func (s *Screen) run(ctx context.Context, cancel context.CancelFunc, out <-chan 
 		return
 	}
 	defer conn.Close()
-	// Close socket immediately when room switches or Logout cancels ctx, unblocking ReadJSON.
+	// Đóng socket ngay lập tức khi đổi phòng hoặc Logout hủy ctx để mở khóa lệnh ReadJSON đang block.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	// Step 2: Launch dedicated writer goroutine (immediately sends the pre-queued "join" message).
+	// Bước 2: Chạy goroutine ghi chuyên biệt (sẽ gửi ngay gói "join" đã xếp sẵn trong channel out).
 	go writeMessages(ctx, conn, out)
-	// Step 3: Bound frame size (4 KB) and wait at most 5s for the server's "joined" confirmation.
+	// Bước 3: Giới hạn khung đọc 4 KB và chờ tối đa 5s cho gói xác nhận "joined" từ server.
 	conn.SetReadLimit(4096)
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for {
@@ -53,7 +53,7 @@ func (s *Screen) run(ctx context.Context, cancel context.CancelFunc, out <-chan 
 		if err := conn.ReadJSON(&msg); err != nil {
 			return
 		}
-		// Once room join is confirmed, clear read deadline so idle room sessions stay open until JWT expiry.
+		// Khi đã nhận "joined", gỡ read deadline để giữ phòng chat mở lâu dài đến khi hết hạn JWT.
 		if msg.Type == "joined" {
 			conn.SetReadDeadline(time.Time{})
 		}
@@ -61,7 +61,7 @@ func (s *Screen) run(ctx context.Context, cancel context.CancelFunc, out <-chan 
 	}
 }
 
-// writeMessages is the sole writer for this WebSocket conn (2s write deadline per JSON frame).
+// writeMessages là goroutine ghi duy nhất cho socket WebSocket này (write deadline 2s mỗi khung JSON).
 func writeMessages(ctx context.Context, conn *websocket.Conn, out <-chan contract.ChatMessage) {
 	for {
 		select {

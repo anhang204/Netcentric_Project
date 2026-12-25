@@ -1,8 +1,8 @@
-// [DEMO FLOW 3 - RAW TCP PROGRESS SYNC HUB (:9090)]
-// Maintains authenticated long-lived TCP connections in memory.
-// Framing: newline-delimited JSON (\n) using ReadSlice('\n') so split writes reassemble and
-// incomplete EOF fragments without '\n' are rejected.
-// Routing: pushes progress_updated ONLY to sibling sessions (same UserID, different SessionID).
+// [LUỒNG DEMO 3 - HUB ĐỒNG BỘ TIẾN ĐỘ QUA RAW TCP (:9090)]
+// Giữ các kết nối TCP dài hạn đã xác thực trong RAM (in-memory).
+// Tách khung (Framing): mỗi JSON kết thúc bằng ký tự xuống dòng '\n', dùng ReadSlice('\n') để ghép gói bị tách
+// và từ chối gói đứt giữa chừng (EOF thiếu '\n').
+// Định tuyến: chỉ đẩy progress_updated cho phiên KHÁC của CÙNG tài khoản (cùng UserID, khác SessionID).
 package progress
 
 import (
@@ -32,14 +32,14 @@ func New(verify func(string) (contract.Identity, error)) *Hub {
 	return &Hub{sessions: make(map[*session]struct{}), verify: verify}
 }
 
-// Serve accepts TCP connections on TCP_ADDR (:9090) and spawns one reader goroutine per client.
+// Serve chấp nhận kết nối TCP trên cổng TCP_ADDR (:9090) và tạo 1 goroutine đọc riêng cho mỗi client.
 func (h *Hub) Serve(listener net.Listener) error {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
 			return err
 		}
-		// Bounded channel (size 16) isolates slow consumers from blocking HTTP progress saves.
+		// Channel có bộ đệm 16 phần tử giúp tách biệt client mạng chậm, không làm treo lệnh HTTP Save.
 		client := &session{conn: conn, events: make(chan contract.ProgressEvent, 16)}
 		h.mu.Lock()
 		if h.closed {
@@ -53,11 +53,11 @@ func (h *Hub) Serve(listener net.Listener) error {
 	}
 }
 
-// read handles the one-time TCP auth handshake, then blocks until disconnect or JWT expiration.
+// read thực hiện bắt tay auth 1 lần lúc mới kết nối, sau đó block chờ client ngắt kết nối hoặc hết hạn JWT.
 func (h *Hub) read(client *session) {
 	defer h.remove(client)
-	// Step 1: Require the initial auth frame within 5 seconds (max 8192 bytes).
-	// ReadSlice('\n') is used instead of bufio.Scanner because Scanner accepts EOF without '\n'.
+	// Bước 1: Bắt buộc client gửi khung auth đầu tiên trong vòng 5 giây (tối đa 8192 bytes).
+	// Lý do dùng ReadSlice('\n') thay cho bufio.Scanner: Scanner chấp nhận nhầm dữ liệu thiếu '\n' khi gặp EOF.
 	client.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	frames := bufio.NewReaderSize(client.conn, 8192)
 	line, err := frames.ReadSlice('\n')
@@ -65,35 +65,35 @@ func (h *Hub) read(client *session) {
 	if err != nil || json.Unmarshal(line, &auth) != nil || auth.Type != "auth" {
 		return
 	}
-	// Step 2: Verify JWT; reject invalid/expired tokens with auth_rejected before closing.
+	// Bước 2: Xác thực JWT; nếu sai hoặc hết hạn thì trả auth_rejected rồi đóng kết nối.
 	user, err := h.verify(auth.Token)
 	if err != nil {
 		client.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		json.NewEncoder(client.conn).Encode(contract.TCPAuth{Type: "auth_rejected"})
 		return
 	}
-	// Step 3: Pin read deadline to JWT ExpiresAt so expired sessions are closed automatically.
+	// Bước 3: Gắn read deadline bằng đúng mốc hết hạn JWT để server tự động đóng socket khi token hết hạn.
 	client.conn.SetReadDeadline(user.ExpiresAt)
 	h.mu.Lock()
 	client.user = user
 	h.mu.Unlock()
-	// Step 4: Start the single dedicated writer goroutine (sends auth_ok, then pushed events).
+	// Bước 4: Khởi chạy đúng 1 goroutine ghi chuyên biệt (gửi auth_ok rồi tuần tự đẩy các progress_updated).
 	go h.write(client)
-	// Step 5: After authentication the client only receives updates. Reading detects disconnects,
-	// protocol violations, and JWT expiry via the read deadline set above.
+	// Bước 5: Sau auth, luồng này chỉ đẩy 1 chiều từ server xuống client. ReadByte() block để vừa phát hiện
+	// client ngắt kết nối (EOF), vừa chặn byte rác vi phạm giao thức, vừa tự thoát đúng lúc hết hạn JWT.
 	frames.ReadByte()
 }
 
-// write is the sole writer for this TCP socket, serializing auth_ok and progress_updated frames.
+// write là goroutine duy nhất được phép ghi lên TCP socket này (tránh đụng độ ghi đồng thời).
 func (h *Hub) write(client *session) {
 	defer h.remove(client)
-	encoder := json.NewEncoder(client.conn) // Encode appends a newline to each frame.
+	encoder := json.NewEncoder(client.conn) // Hàm Encode tự động gắn '\n' vào cuối mỗi khung JSON.
 	client.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	if err := encoder.Encode(contract.TCPAuth{Type: "auth_ok"}); err != nil {
 		return
 	}
 	for event := range client.events {
-		// 2s write deadline prevents a stalled peer from hanging this writer goroutine forever.
+		// Write deadline 2s tránh trường hợp client treo mạng làm kẹt mãi goroutine ghi.
 		client.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		if err := encoder.Encode(event); err != nil {
 			return
@@ -101,8 +101,8 @@ func (h *Hub) write(client *session) {
 	}
 }
 
-// Publish is called by library.Handler.Update right AFTER SQLite commits a new version.
-// Enqueues non-blockingly to other non-expired sessions of the same account.
+// Publish được library.Handler.Update gọi NGAY SAU KHI SQLite commit thành công version mới.
+// Đẩy sự kiện không chặn (non-blocking) tới các phiên còn hạn khác của cùng tài khoản.
 func (h *Hub) Publish(origin contract.Identity, entry contract.LibraryEntry) {
 	event := contract.ProgressEvent{
 		Type: "progress_updated", MangaID: entry.MangaID, Chapter: entry.CurrentChapter,
@@ -112,14 +112,14 @@ func (h *Hub) Publish(origin contract.Identity, entry contract.LibraryEntry) {
 	defer h.mu.Unlock()
 	now := time.Now()
 	for client := range h.sessions {
-		// Routing invariant: same UserID (account isolation), different SessionID (no echo to sender), unexpired JWT.
+		// Bất biến định tuyến: cùng UserID (cách ly tài khoản), khác SessionID (không dội lại máy gửi), JWT còn hạn.
 		if client.user.UserID != origin.UserID || client.user.SessionID == origin.SessionID || !client.user.ExpiresAt.After(now) {
 			continue
 		}
 		select {
 		case client.events <- event:
 		default:
-			// A stalled connection may reconnect and reload via HTTP. It must not block other sessions.
+			// Client quá chậm làm đầy buffer 16 -> đóng kết nối để tự reconnect & reload HTTP, không làm chậm máy khác.
 			h.removeLocked(client)
 		}
 	}
@@ -140,7 +140,7 @@ func (h *Hub) remove(client *session) {
 	h.removeLocked(client)
 }
 
-// removeLocked must be called while holding h.mu so delete + close(events) cannot race with Publish.
+// removeLocked bắt buộc chạy dưới khóa h.mu để delete + close(events) không bao giờ panic send-on-closed-channel.
 func (h *Hub) removeLocked(client *session) {
 	if _, ok := h.sessions[client]; ok {
 		delete(h.sessions, client)

@@ -1,7 +1,7 @@
-// [DEMO FLOW 4 & 7 - TUI UDP ALERT SUBSCRIBER (:9091)]
-// Uses ONE OS-assigned local UDP socket for both sending "subscribe" and receiving "new_chapter"
-// so the backend records the exact listening IP:port from ReadFromUDP (supports multiple TUIs per host).
-// Retries every 3s if ACK is lost, renews every 30s (vs 90s server TTL), and sends "unsubscribe" on Logout.
+// [LUỒNG DEMO 4 & 7 - CLIENT UDP ĐĂNG KÝ NHẬN THÔNG BÁO CỦA TUI (:9091)]
+// Dùng DUY NHẤT 1 UDP socket cổng động do OS cấp để vừa gửi "subscribe" vừa nhận "new_chapter",
+// giúp backend ghi đúng IP:port đang nghe từ ReadFromUDP (chạy được nhiều TUI trên cùng 1 máy).
+// Tự thử lại mỗi 3s nếu mất ACK, gia hạn định kỳ mỗi 30s (so với TTL 90s ở server), và gửi "unsubscribe" khi Logout.
 package notifications
 
 import (
@@ -19,15 +19,15 @@ type Message struct {
 	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
-// RunUDP keeps one UDP socket open for both subscription requests and alerts.
+// RunUDP giữ một UDP socket duy nhất mở suốt phiên đăng nhập để vừa gia hạn vừa nhận alert.
 func RunUDP(ctx context.Context, address, token string, onAlert func(Message), onStatus func(string)) {
 	server, err := net.ResolveUDPAddr("udp", address)
 	if err != nil {
 		status(onStatus, "Invalid UDP address")
 		return
 	}
-	// Step 1: Bind an OS-assigned ephemeral local port (IPv4zero, port 0) so multiple TUI instances
-	// on the same device do not collide and backend replies reach this exact socket.
+	// Bước 1: Mở UDP socket local với port ngẫu nhiên do OS cấp (IPv4zero, port 0) để nhiều TUI trên cùng 1 máy
+	// không đụng cổng và mọi datagram server trả về đều tới đúng socket này.
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero})
 	if err != nil {
 		status(onStatus, "UDP socket unavailable")
@@ -38,20 +38,20 @@ func RunUDP(ctx context.Context, address, token string, onAlert func(Message), o
 		data, _ := json.Marshal(Message{Type: kind, Token: token})
 		_, _ = conn.WriteToUDP(data, server)
 	}
-	// Step 2: Ensure best-effort unsubscribe is sent to backend when ctx is canceled on Logout.
+	// Bước 2: Đảm bảo gửi gói "unsubscribe" best-effort về backend khi ctx bị hủy lúc Logout.
 	defer send("unsubscribe")
-	// Step 3: Send initial authenticated subscribe datagram and wait for "subscribed" ACK.
+	// Bước 3: Gửi gói "subscribe" kèm JWT lần đầu và chờ gói xác nhận "subscribed".
 	send("subscribe")
 	status(onStatus, "Waiting for subscription acknowledgment")
 	lastSent := time.Now()
 	acknowledged := false
-	// Renew every 30s (well below the backend's 90s TTL, tolerating up to 2 dropped renewals).
+	// Gia hạn mỗi 30s (nhỏ hơn nhiều so với TTL 90s của server, chịu được tới 2 lần rớt gói gia hạn liên tiếp).
 	renew := time.NewTicker(30 * time.Second)
 	defer renew.Stop()
 	buffer := make([]byte, 2048)
 	for ctx.Err() == nil {
-		// Step 4: Use a short 1s read deadline so this loop wakes up promptly for renewals,
-		// 3s ACK retries, and Logout cancellation without busy-waiting.
+		// Bước 4: Đặt read deadline ngắn 1s để vòng lặp tự thức dậy kiểm tra lịch gia hạn 30s,
+		// retry 3s và cờ hủy Logout mà không tốn CPU kiểu busy-wait.
 		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 		n, _, err := conn.ReadFromUDP(buffer)
 		if err == nil {
@@ -71,7 +71,7 @@ func RunUDP(ctx context.Context, address, token string, onAlert func(Message), o
 			status(onStatus, "UDP connection ended")
 			return
 		}
-		// Step 5: Periodic 30s renewal or exit immediately if Logout canceled ctx.
+		// Bước 5: Gia hạn định kỳ mỗi 30s hoặc thoát ngay khi Logout hủy ctx.
 		select {
 		case <-ctx.Done():
 			return
@@ -83,7 +83,7 @@ func RunUDP(ctx context.Context, address, token string, onAlert func(Message), o
 			}
 		default:
 		}
-		// Step 6: If the initial "subscribe" or its "subscribed" ACK was lost on UDP, retry every 3s.
+		// Bước 6: Nếu gói "subscribe" hoặc ACK "subscribed" bị thất lạc trên UDP, tự gửi lại sau mỗi 3s.
 		if !acknowledged && time.Since(lastSent) > 3*time.Second {
 			status(onStatus, "No UDP acknowledgment; retrying")
 			send("subscribe")

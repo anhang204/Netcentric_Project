@@ -1,6 +1,6 @@
-// [SHARED CLIENT - TUI HTTP TRANSPORT]
-// Thin JSON HTTP helper shared by all TUI screens (Accounts, Discover, Library).
-// Automatically attaches Bearer JWT, enforces a 5s timeout, and parses backend ErrorResponse envelopes.
+// [CLIENT DÙNG CHUNG - HTTP JSON CHO TUI]
+// Lớp gọi HTTP REST dùng chung cho các màn hình TUI (Accounts, Discover, Library).
+// Tự động gắn Bearer JWT, đặt timeout 5s và đọc thông điệp lỗi chuẩn ErrorResponse từ backend.
 package contract
 
 import (
@@ -14,19 +14,19 @@ import (
 	"time"
 )
 
-// HTTPClient is shared by screens that call the Gin API.
+// HTTPClient được các màn hình TUI dùng chung để gọi API của Gin.
 type HTTPClient struct {
 	baseURL string
 	client  *http.Client
 }
 
 func NewHTTPClient(baseURL string) *HTTPClient {
-	// 5s request timeout ensures the TUI never hangs indefinitely if the backend is unreachable.
+	// Timeout 5 giây đảm bảo TUI không bao giờ bị treo vô hạn khi backend không phản hồi.
 	return &HTTPClient{baseURL: strings.TrimRight(baseURL, "/"), client: &http.Client{Timeout: 5 * time.Second}}
 }
 
 func (api *HTTPClient) Do(ctx context.Context, method, path, token string, input, output any) error {
-	// Step 1: Marshal optional JSON request payload.
+	// Bước 1: Mã hóa dữ liệu JSON đầu vào nếu có.
 	var body io.Reader
 	if input != nil {
 		encoded, err := json.Marshal(input)
@@ -35,7 +35,7 @@ func (api *HTTPClient) Do(ctx context.Context, method, path, token string, input
 		}
 		body = bytes.NewReader(encoded)
 	}
-	// Step 2: Build context-aware HTTP request so logout/exit cancels in-flight calls immediately.
+	// Bước 2: Tạo HTTP request gắn context để khi Logout/thoát app thì hủy ngay request đang chạy.
 	req, err := http.NewRequestWithContext(ctx, method, api.baseURL+path, body)
 	if err != nil {
 		return err
@@ -46,14 +46,14 @@ func (api *HTTPClient) Do(ctx context.Context, method, path, token string, input
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	// Step 3: Execute HTTP call and bound response reading to 1 MiB.
+	// Bước 3: Gửi request và giới hạn kích thước đọc phản hồi tối đa 1 MiB.
 	res, err := api.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("cannot reach the backend: %w", err)
 	}
 	defer res.Body.Close()
 	decoder := json.NewDecoder(io.LimitReader(res.Body, 1024*1024))
-	// Step 4: For non-2xx status codes, extract the structured backend error message for TUI feedback.
+	// Bước 4: Nếu mã HTTP không phải 2xx, đọc JSON ErrorResponse để hiển thị thông báo dễ hiểu lên TUI.
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		var failure ErrorResponse
 		if decoder.Decode(&failure) == nil && failure.Error.Message != "" {
@@ -61,7 +61,7 @@ func (api *HTTPClient) Do(ctx context.Context, method, path, token string, input
 		}
 		return fmt.Errorf("request failed (HTTP %d)", res.StatusCode)
 	}
-	// Step 5: Decode JSON success body or drain body to allow HTTP keep-alive connection reuse.
+	// Bước 5: Giải mã JSON thành công, hoặc xả sạch body để giữ kết nối HTTP keep-alive tái sử dụng.
 	if output != nil {
 		return decoder.Decode(output)
 	}

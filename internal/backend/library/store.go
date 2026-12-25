@@ -1,6 +1,6 @@
-// [DEMO FLOW 2 & 3 - LIBRARY SQLITE QUERIES]
-// Persists per-user library entries in users.db with composite primary key (user_id, manga_id)
-// and monotonic version counter for concurrent-edit ordering.
+// [LUỒNG DEMO 2 & 3 - TRUY VẤN SQLITE CỦA THƯ VIỆN]
+// Lưu trữ danh sách truyện của từng người dùng trong users.db với khóa chính tổ hợp (user_id, manga_id)
+// và bộ đếm version tăng đơn điệu để sắp xếp thứ tự khi nhiều thiết bị cùng chỉnh sửa.
 package library
 
 import (
@@ -15,7 +15,7 @@ var errDuplicate = errors.New("manga is already in the library")
 
 const entryColumns = "manga_id, status, current_chapter, updated_at, version"
 
-// list returns all library rows owned strictly by userID, ordered deterministically by manga_id.
+// list lấy toàn bộ truyện thuộc riêng userID, sắp xếp cố định theo manga_id.
 func (h Handler) list(ctx context.Context, userID int64) ([]contract.LibraryEntry, error) {
 	rows, err := h.DB.QueryContext(ctx, "SELECT "+entryColumns+" FROM user_library WHERE user_id = ? ORDER BY manga_id", userID)
 	if err != nil {
@@ -33,8 +33,8 @@ func (h Handler) list(ctx context.Context, userID int64) ([]contract.LibraryEntr
 	return entries, rows.Err()
 }
 
-// add atomically inserts a new row (version=1, plan-to-read, chapter=0).
-// ON CONFLICT DO NOTHING + RowsAffected()==0 cleanly detects duplicates without TOCTOU races.
+// add chèn nguyên tử dòng mới (version=1, plan-to-read, chapter=0).
+// Dùng ON CONFLICT DO NOTHING + RowsAffected()==0 phát hiện trùng lặp không dính race condition TOCTOU.
 func (h Handler) add(ctx context.Context, userID int64, mangaID string) (contract.LibraryEntry, error) {
 	entry := contract.LibraryEntry{
 		MangaID: mangaID, Status: contract.PlanToRead, Version: 1, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
@@ -53,8 +53,8 @@ func (h Handler) add(ctx context.Context, userID int64, mangaID string) (contrac
 	return entry, err
 }
 
-// update runs an atomic SQLite transaction that merges only non-nil fields via COALESCE
-// (preserving concurrent edits to the other field) and increments version monotonically.
+// update chạy 1 SQLite transaction nguyên tử: dùng COALESCE chỉ ghi đè trường khác nil
+// (bảo toàn thay đổi đồng thời ở trường còn lại từ máy khác) và tự tăng version = version + 1.
 func (h Handler) update(ctx context.Context, userID int64, mangaID string, input contract.UpdateProgressRequest) (contract.LibraryEntry, error) {
 	var entry contract.LibraryEntry
 	tx, err := h.DB.BeginTx(ctx, nil)
@@ -62,7 +62,7 @@ func (h Handler) update(ctx context.Context, userID int64, mangaID string, input
 		return entry, err
 	}
 	defer tx.Rollback()
-	// The UPDATE and its new version are committed before a TCP event can be sent.
+	// Bất biến quan trọng: UPDATE và version mới PHẢI được commit xong trước khi phát sự kiện TCP.
 	row := tx.QueryRowContext(ctx, `
 		UPDATE user_library
 		SET current_chapter = COALESCE(?, current_chapter), status = COALESCE(?, status),

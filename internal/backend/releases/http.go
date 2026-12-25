@@ -1,7 +1,7 @@
-// [DEMO FLOW 4 - ADMIN CHAPTER RELEASE ROUTE]
-// Handles POST /api/admin/manga/:id/release (protected by both Bearer JWT + X-Admin-Demo-Key).
-// Flow: drain bounded JSON body -> verify demo key -> gRPC UpdateChapters (commit catalog.db) ->
-// broadcast best-effort UDP new_chapter alerts -> return HTTP 200 with updated Manga.
+// [LUỒNG DEMO 4 - API PHÁT HÀNH CHAPTER MỚI (ADMIN RELEASE)]
+// Xử lý POST /api/admin/manga/:id/release (bảo vệ 2 lớp: Bearer JWT + X-Admin-Demo-Key).
+// Luồng: đọc sạch JSON body -> kiểm tra demo key -> gRPC UpdateChapters (commit catalog.db) ->
+// phát thông báo UDP new_chapter best-effort -> trả HTTP 200 kèm thông tin Manga mới.
 package releases
 
 import (
@@ -30,7 +30,7 @@ type Handler struct {
 
 func RegisterRoutes(router *gin.Engine, tokens *accounts.Tokens, catalog Catalog, alerts Publisher, demoKey string) {
 	h := Handler{Catalog: catalog, Alerts: alerts, DemoKey: demoKey}
-	// Layer 1 auth: tokens.RequireUser() rejects missing/invalid JWT with HTTP 401.
+	// Bảo vệ lớp 1: middleware tokens.RequireUser() từ chối thiếu/sai JWT bằng HTTP 401.
 	router.POST("/api/admin/manga/:id/release", tokens.RequireUser(), h.Release)
 }
 
@@ -38,16 +38,16 @@ func (h Handler) Release(c *gin.Context) {
 	var input struct {
 		TotalChapters int `json:"total_chapters"`
 	}
-	// Step 1: Read the bounded JSON body (max 16 KB) BEFORE checking the admin key.
-	// Why (Report Section 4 fix): replying 403 early with Connection: close while body bytes remain
-	// unread can trigger a Windows TCP RST that drops the JSON 403 response at the client.
+	// Bước 1: Đọc sạch JSON body (giới hạn 16 KB) TRƯỚC KHI kiểm tra admin key.
+	// Lý do sửa lỗi (Report Mục 4): nếu trả 403 và đóng socket với Connection: close trong khi body chưa đọc,
+	// TCP stack trên Windows sẽ gửi TCP RST làm client mất luôn gói phản hồi JSON 403.
 	readErr := httpjson.Read(c, &input)
-	// Step 2: Layer 2 auth (fail-closed if ADMIN_DEMO_KEY is empty or mismatched -> HTTP 403).
+	// Bước 2: Bảo vệ lớp 2 (fail-closed: nếu chưa đặt ADMIN_DEMO_KEY hoặc sai header -> trả HTTP 403).
 	if h.DemoKey == "" || c.GetHeader("X-Admin-Demo-Key") != h.DemoKey {
 		httpjson.Error(c, http.StatusForbidden, "admin_key_required", "The demo admin key is invalid.")
 		return
 	}
-	// Step 3: Validate manga ID and non-negative chapter total.
+	// Bước 3: Kiểm tra ID truyện hợp lệ và số chapter không âm.
 	id := strings.TrimSpace(c.Param("id"))
 	if id == "" || len(id) > 128 || strings.Contains(id, "/") || readErr != nil || input.TotalChapters < 0 {
 		httpjson.Error(c, http.StatusBadRequest, "invalid_input", "Enter a manga ID and a nonnegative chapter total.")
@@ -57,8 +57,8 @@ func (h Handler) Release(c *gin.Context) {
 		httpjson.Error(c, http.StatusServiceUnavailable, "catalog_unavailable", "The manga catalog is unavailable.")
 		return
 	}
-	// Step 4: Commit the strictly higher chapter total in catalog.db via gRPC FIRST.
-	// If this fails (non-increasing -> 400, unknown ID -> 404, catalog down -> 503), NO UDP alert is sent.
+	// Bước 4: Ghi tổng chapter mới (phải lớn hơn hiện tại) xuống catalog.db qua gRPC TRƯỚC.
+	// Nếu thất bại (không tăng -> 400, sai ID -> 404, catalog tắt -> 503), KHÔNG gửi gói UDP nào.
 	item, err := h.Catalog.UpdateChapters(c.Request.Context(), id, input.TotalChapters)
 	if err != nil {
 		switch {
@@ -73,7 +73,7 @@ func (h Handler) Release(c *gin.Context) {
 		}
 		return
 	}
-	// Step 5: Fan out best-effort UDP new_chapter datagrams to all active subscribers.
+	// Bước 5: Phát datagram UDP new_chapter best-effort tới toàn bộ subscriber còn hạn.
 	if h.Alerts != nil {
 		h.Alerts.Publish(item)
 	}

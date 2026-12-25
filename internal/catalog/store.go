@@ -1,8 +1,8 @@
-// [DEMO FLOW 2 & 4 - CATALOG SQLITE STORAGE]
-// Owned exclusively by cmd/catalog. Manages catalog.db:
-//   - Idempotent first-run seed of 30 starter manga across 15 genres
-//   - Title search (Discover) and lookup by ID (Discover details + Library chapter validation)
-//   - Atomic chapter-total increase (Admin release)
+// [LUỒNG DEMO 2 & 4 - LƯU TRỮ SQLITE CỦA CATALOG]
+// Chỉ thuộc quyền sở hữu của tiến trình cmd/catalog. Quản lý file catalog.db:
+//   - Seed đúng 1 lần 30 bộ manga (15 thể loại) khi DB mới khởi tạo
+//   - Tìm kiếm theo tên (Discover) và lấy chi tiết theo ID (Discover + kiểm tra trần chapter của Library)
+//   - Tăng tổng số chapter nguyên tử (Admin release)
 package catalog
 
 import (
@@ -42,7 +42,7 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		return nil, err
 	}
-	// Configure SQLite file URI with a 5s busy timeout and 1 open connection to serialize writes.
+	// Mở SQLite với busy_timeout=5000ms và giới hạn đúng 1 connection để tuần tự hóa thao tác ghi (tránh SQLITE_BUSY).
 	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(absPath)}
 	if !strings.HasPrefix(uri.Path, "/") {
 		uri.Path = "/" + uri.Path
@@ -66,8 +66,8 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("initialize catalog database: %w", err)
 	}
-	// Idempotent seed: only populate the 30 starter manga on a brand-new empty database.
-	// Restarting with the same CATALOG_DB_PATH preserves released chapter totals and avoids duplicates.
+	// Seed có tính lũy đẳng (idempotent): chỉ chèn 30 truyện mẫu khi bảng đang rỗng (count == 0).
+	// Khi khởi động lại với cùng CATALOG_DB_PATH sẽ giữ nguyên tổng chapter đã phát hành và không bị nhân đôi dữ liệu.
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM manga").Scan(&count); err != nil {
 		db.Close()
@@ -84,7 +84,7 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// seed inserts all 30 starter titles inside a single transaction so partial seeds cannot occur.
+// seed chèn cả 30 đầu truyện trong 1 SQL transaction duy nhất để tránh DB bị seed dở dang nếu lỗi giữa chừng.
 func seed(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -102,8 +102,8 @@ func seed(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-// Search performs a parameterized case-insensitive substring match on title.
-// An empty query returns the entire catalog sorted alphabetically.
+// Search tìm kiếm bằng truy vấn tham số hóa (chống SQL Injection), không phân biệt hoa thường theo title.
+// Nếu query rỗng sẽ trả về toàn bộ danh sách truyện sắp xếp theo bảng chữ cái.
 func (s *Store) Search(ctx context.Context, query string) ([]Manga, error) {
 	query = strings.TrimSpace(strings.ToLower(query))
 	rows, err := s.db.QueryContext(ctx, `SELECT id,title,author,genres,status,total_chapters,description
@@ -123,7 +123,7 @@ func (s *Store) Search(ctx context.Context, query string) ([]Manga, error) {
 	return items, rows.Err()
 }
 
-// Get retrieves one manga by stable ID; maps sql.ErrNoRows to ErrNotFound (gRPC NotFound -> HTTP 404).
+// Get tra cứu 1 bộ manga theo ID; ánh xạ sql.ErrNoRows sang ErrNotFound (gRPC NotFound -> HTTP 404).
 func (s *Store) Get(ctx context.Context, id string) (Manga, error) {
 	if strings.TrimSpace(id) == "" {
 		return Manga{}, ErrInvalid
@@ -136,8 +136,8 @@ func (s *Store) Get(ctx context.Context, id string) (Manga, error) {
 	return item, err
 }
 
-// UpdateChapters atomically raises total_chapters ONLY when the proposed total is strictly higher.
-// Why atomic WHERE: prevents concurrent release requests from ever lowering or duplicating a release.
+// UpdateChapters cập nhật tăng total_chapters một cách NGUYÊN TỬ (chỉ ghi khi số mới lớn hơn số cũ).
+// Lý do dùng điều kiện WHERE total_chapters < ?: ngăn 2 lệnh release đồng thời ghi đè giảm chapter (tránh race condition).
 func (s *Store) UpdateChapters(ctx context.Context, id string, total int) (Manga, error) {
 	if strings.TrimSpace(id) == "" || total < 0 {
 		return Manga{}, ErrInvalid
@@ -150,7 +150,7 @@ func (s *Store) UpdateChapters(ctx context.Context, id string, total int) (Manga
 	if err != nil {
 		return Manga{}, err
 	}
-	// If no row changed, query Get() to distinguish missing manga (ErrNotFound) vs non-increasing total (ErrInvalid).
+	// Nếu không có dòng nào đổi, gọi Get() để phân biệt truyện không tồn tại (ErrNotFound) vs tổng chapter không tăng (ErrInvalid).
 	if changed == 0 {
 		item, err := s.Get(ctx, id)
 		if err != nil {

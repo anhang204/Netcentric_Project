@@ -1,9 +1,8 @@
-// [DEMO FLOW 4 - UDP CHAPTER RELEASE ALERT SERVER (:9091)]
-// Connectionless soft-state pub/sub over UDP:
-//   - Clients send authenticated subscribe/unsubscribe JSON datagrams from their listening socket.
-//   - Server keys subscriptions by actual packet source address (remote.String()) with a 90s lease
-//     (capped at JWT expiry). Clients renew every 30s.
-//   - On catalog release, Publish broadcasts one best-effort JSON datagram per active subscriber.
+// [LUỒNG DEMO 4 - MÁY CHỦ THÔNG BÁO CHAPTER MỚI QUA UDP (:9091)]
+// Cơ chế pub/sub phi kết nối trạng thái mềm (soft-state) trên UDP:
+//   - Client gửi gói JSON subscribe/unsubscribe có JWT từ chính socket đang lắng nghe alert.
+//   - Server lưu địa chỉ nguồn thực tế (remote.String()) với hạn lease 90s (không vượt quá JWT exp); client gia hạn mỗi 30s.
+//   - Khi có release từ Catalog, Publish gửi mỗi subscriber còn hạn 1 datagram JSON best-effort.
 package alerts
 
 import (
@@ -40,7 +39,7 @@ type Server struct {
 	once   sync.Once
 }
 
-// Start binds UDP_ADDR and begins accepting authenticated subscriptions.
+// Start mở cổng UDP_ADDR và bắt đầu nhận các gói đăng ký có xác thực JWT.
 func Start(address string, verify func(string) (contract.Identity, error)) (*Server, error) {
 	local, err := net.ResolveUDPAddr("udp", address)
 	if err != nil {
@@ -63,16 +62,16 @@ func (s *Server) Close() error {
 	return err
 }
 
-// serve runs in a background goroutine processing subscribe and unsubscribe datagrams.
+// serve chạy ở goroutine nền để xử lý các gói subscribe và unsubscribe.
 func (s *Server) serve() {
 	buffer := make([]byte, 2048)
 	for {
-		// Step 1: Read one complete UDP datagram along with the sender's actual source IP:port.
+		// Bước 1: Đọc trọn 1 UDP datagram kèm địa chỉ nguồn IP:port thực tế của máy gửi.
 		n, remote, err := s.conn.ReadFromUDP(buffer)
 		if err != nil {
 			return
 		}
-		// Step 2: Silently drop malformed packets or invalid/expired JWTs (prevents UDP amplification attacks).
+		// Bước 2: Bỏ qua im lặng (silent drop) gói sai định dạng hoặc JWT lỗi/hết hạn (chống UDP Amplification DDoS).
 		var message Message
 		if json.Unmarshal(buffer[:n], &message) != nil || message.Type != "subscribe" && message.Type != "unsubscribe" {
 			continue
@@ -81,7 +80,7 @@ func (s *Server) serve() {
 		if err != nil || !identity.ExpiresAt.After(time.Now()) {
 			continue
 		}
-		// Step 3: Handle unsubscribe only when source address, userID, and sessionID all match.
+		// Bước 3: Chỉ cho phép unsubscribe khi khớp đủ cả địa chỉ nguồn, userID và sessionID (chống hủy hộ).
 		key := remote.String()
 		if message.Type == "unsubscribe" {
 			s.mu.Lock()
@@ -91,7 +90,7 @@ func (s *Server) serve() {
 			s.mu.Unlock()
 			continue
 		}
-		// Step 4: Upsert subscription with TTL = min(now + 90s, JWT ExpiresAt) and reply with ACK.
+		// Bước 4: Lưu/gia hạn đăng ký với TTL = min(hiện tại + 90s, hạn JWT) và gửi trả gói ACK "subscribed".
 		expires := time.Now().Add(subscriptionTTL)
 		if identity.ExpiresAt.Before(expires) {
 			expires = identity.ExpiresAt
@@ -104,16 +103,16 @@ func (s *Server) serve() {
 	}
 }
 
-// Publish sends best-effort chapter alerts to current subscriptions.
-// Called by releases.Handler.Release only after catalog.db has committed the new chapter total.
+// Publish gửi thông báo ra chapter mới dạng best-effort tới toàn bộ subscriber còn hạn.
+// Được releases.Handler.Release gọi chỉ sau khi catalog.db đã commit xong số chapter mới.
 func (s *Server) Publish(manga contract.Manga) {
 	data, err := json.Marshal(Message{Type: "new_chapter", MangaID: manga.ID, Chapter: manga.TotalChapters})
 	if err != nil {
 		return
 	}
 	now := time.Now()
-	// Snapshot active addresses under the lock and lazily evict expired entries.
-	// Unlock BEFORE WriteToUDP so network I/O never blocks incoming subscriptions.
+	// Copy danh sách địa chỉ còn hạn ra slice và dọn dần (lazy-evict) các entry hết TTL dưới mutex.
+	// Nhả mutex TRƯỚC KHI gọi WriteToUDP để I/O mạng không chặn các luồng đăng ký mới.
 	s.mu.Lock()
 	addresses := make([]*net.UDPAddr, 0, len(s.subs))
 	for key, sub := range s.subs {
@@ -124,7 +123,7 @@ func (s *Server) Publish(manga contract.Manga) {
 		addresses = append(addresses, sub.address)
 	}
 	s.mu.Unlock()
-	// Best-effort fan-out: a closed or unreachable receiver does not affect other subscribers.
+	// Phát best-effort: nếu một client đã đóng đột ngột cũng không gây lỗi hay ảnh hưởng các máy khác.
 	for _, address := range addresses {
 		_, _ = s.conn.WriteToUDP(data, address)
 	}

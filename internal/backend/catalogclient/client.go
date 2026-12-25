@@ -1,7 +1,7 @@
-// [DEMO FLOW 2, 3, 4 & 6 - BACKEND-TO-CATALOG gRPC ADAPTER]
-// Used by Gin handlers (discovery, library, releases) to talk to cmd/catalog over gRPC.
-// Responsibilities: lazy dialing, per-RPC timeout/deadline enforcement, and mapping gRPC status
-// codes into contract sentinel errors so HTTP handlers stay decoupled from grpc-go.
+// [LUỒNG DEMO 2, 3, 4 & 6 - LỚP ADAPTER gRPC TỪ BACKEND GỌI SANG CATALOG]
+// Được các handler Gin (discovery, library, releases) dùng để gọi tiến trình cmd/catalog qua gRPC.
+// Nhiệm vụ: kết nối lười (lazy dial), ép deadline trên từng RPC (mặc định 2s), và chuyển mã lỗi gRPC
+// sang lỗi miền contract.Err* để các tầng HTTP/Library không bị phụ thuộc trực tiếp vào grpc-go.
 package catalogclient
 
 import (
@@ -27,8 +27,8 @@ func New(address string, timeout time.Duration) (*Client, error) {
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
-	// grpc.NewClient uses lazy dialing (IDLE until first RPC).
-	// Insecure credentials are acceptable here because Catalog stays on host loopback (127.0.0.1:9092).
+	// grpc.NewClient kết nối lười (ở trạng thái IDLE đến RPC đầu tiên nên backend start trước catalog vẫn chạy được).
+	// Dùng insecure.NewCredentials() vì Catalog chỉ chạy trên loopback 127.0.0.1:9092 cùng máy backend (tách máy sẽ bật mTLS).
 	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, fmt.Errorf("connect to catalog: %w", err)
@@ -38,7 +38,7 @@ func New(address string, timeout time.Duration) (*Client, error) {
 
 func (c *Client) Close() error { return c.conn.Close() }
 
-// SearchManga enforces the configured RPC deadline (default 2s) to prevent hung HTTP requests.
+// SearchManga gắn timeout (mặc định 2s) vào context để request HTTP không bao giờ treo vô hạn nếu Catalog bị đơ.
 func (c *Client) SearchManga(ctx context.Context, query string) ([]contract.Manga, error) {
 	callCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -53,7 +53,7 @@ func (c *Client) SearchManga(ctx context.Context, query string) ([]contract.Mang
 	return items, nil
 }
 
-// GetManga fetches details or chapter limits with a bounded deadline.
+// GetManga lấy chi tiết truyện hoặc kiểm tra giới hạn chapter với deadline có chặn trên.
 func (c *Client) GetManga(ctx context.Context, id string) (contract.Manga, error) {
 	callCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -64,7 +64,7 @@ func (c *Client) GetManga(ctx context.Context, id string) (contract.Manga, error
 	return fromProto(item), nil
 }
 
-// UpdateChapters validates int32 bounds before converting Go int -> Protobuf int32.
+// UpdateChapters kiểm tra tràn số int32 trước khi ép kiểu Go int (64-bit) sang Protobuf int32.
 func (c *Client) UpdateChapters(ctx context.Context, id string, total int) (contract.Manga, error) {
 	if total < 0 || int64(total) > int64(^uint32(0)>>1) {
 		return contract.Manga{}, contract.ErrInvalidCatalogInput
@@ -88,12 +88,12 @@ func fromProto(item *catalogpb.Manga) contract.Manga {
 	}
 }
 
-// mapError translates gRPC codes to shared domain errors:
+// mapError dịch mã lỗi gRPC sang lỗi miền dùng chung:
 //   - InvalidArgument -> ErrInvalidCatalogInput (HTTP 400)
 //   - NotFound        -> ErrMangaNotFound       (HTTP 404)
-//   - Unavailable / DeadlineExceeded / other -> ErrCatalogUnavailable (HTTP 503)
-// Note: when cmd/catalog is stopped, OS returns TCP RST immediately (~3ms Unavailable);
-// if cmd/catalog hangs, context.WithTimeout triggers DeadlineExceeded at the 2s bound.
+//   - Unavailable / DeadlineExceeded / khác -> ErrCatalogUnavailable (HTTP 503)
+// Lưu ý giải thích demo: khi tắt cmd/catalog, OS trả TCP RST ngay (~3ms Unavailable -> fail-fast);
+// còn khi cmd/catalog bị treo (hang), context.WithTimeout cắt đúng mốc 2s (DeadlineExceeded).
 func mapError(err error) error {
 	switch status.Code(err) {
 	case codes.InvalidArgument:

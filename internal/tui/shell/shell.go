@@ -1,9 +1,9 @@
-// [DEMO FLOW 0, 1 & 7 - TUI SHELL, NAVIGATION & SESSION LIFECYCLE]
-// Root coordinator of the tview terminal app:
-//   - Manages two context levels: appContext (process lifetime) -> sessionContext (one login)
-//   - Wires F1–F6 navigation, keyboard focus transfer, and the live protocol status bar
-//   - Launches background TCP Progress and UDP Alerts workers immediately upon login
-//   - Cancels sessionContext on Logout to cleanly close TCP/WS sockets and send UDP unsubscribe
+// [LUỒNG DEMO 0, 1 & 7 - KHUNG ĐIỀU HƯỚNG TUI & VÒNG ĐỜI PHIÊN ĐĂNG NHẬP]
+// Bộ điều phối gốc của ứng dụng terminal tview:
+//   - Quản lý 2 tầng context: appContext (suốt đời app) -> sessionContext (1 lần đăng nhập)
+//   - Gắn phím tắt F1–F6, chuyển keyboard focus đúng trang và thanh trạng thái kết nối phía đáy
+//   - Tự khởi chạy luồng nền TCP Progress và UDP Alerts ngay sau khi đăng nhập
+//   - Hủy sessionContext khi Logout để đóng sạch TCP/WS và gửi gói UDP unsubscribe
 package shell
 
 import (
@@ -23,11 +23,11 @@ import (
 
 func Run() error {
 	app := tview.NewApplication()
-	// Top-level context canceled when the TUI exits cleanly.
+	// Context cấp ứng dụng, bị hủy khi thoát hoàn toàn TUI.
 	appContext, cancelApp := context.WithCancel(context.Background())
 	defer cancelApp()
 
-	// For two-device LAN demo, API_ADDR / TCP_ADDR / UDP_ADDR point to Host A's LAN IPv4.
+	// Khi demo 2 máy qua LAN, API_ADDR / TCP_ADDR / UDP_ADDR cùng trỏ tới địa chỉ IPv4 LAN của máy An.
 	apiAddress := setting("API_ADDR", "127.0.0.1:8080")
 	apiBase := apiAddress
 	if !strings.HasPrefix(apiBase, "http://") && !strings.HasPrefix(apiBase, "https://") {
@@ -36,16 +36,16 @@ func Run() error {
 	api := contract.NewHTTPClient(apiBase)
 	var sessionCancel context.CancelFunc
 	var showLogin func()
-	// showLogin is called at startup AND whenever the user clicks Logout.
+	// showLogin chạy lúc mới mở app VÀ mỗi khi người dùng bấm nút Logout.
 	showLogin = func() {
-		// Step 1 (Logout teardown): cancel the previous login's context so TCP/WS sockets close
-		// and UDP sends "unsubscribe" before building a brand-new login screen.
+		// Bước 1 (dọn dẹp khi Logout): hủy context của phiên cũ để socket TCP/WS đóng ngay lập tức
+		// và goroutine UDP kịp gửi "unsubscribe" trước khi dựng màn hình Login mới.
 		if sessionCancel != nil {
 			sessionCancel()
 			sessionCancel = nil
 		}
 		app.SetInputCapture(nil)
-		// Step 2: Mount the Login/Register screen; onLogin transitions into showSession.
+		// Bước 2: Gắn màn hình Login/Register; khi login thành công callback onLogin sẽ gọi showSession.
 		login := accountui.NewScreen(app, appContext, api, func(token string) {
 			showSession(app, appContext, api, apiAddress, token, &sessionCancel, showLogin)
 		})
@@ -55,23 +55,23 @@ func Run() error {
 	return app.Run()
 }
 
-// showSession initializes all authenticated pages and starts background TCP/UDP workers for one login.
+// showSession dựng đầy đủ các màn hình sau đăng nhập và khởi chạy nền TCP/UDP cho phiên này.
 func showSession(app *tview.Application, appContext context.Context, api *contract.HTTPClient, apiAddress, token string, sessionCancel *context.CancelFunc, showLogin func()) {
 	if *sessionCancel != nil {
 		(*sessionCancel)()
 	}
-	// Child session context: canceling this on Logout tears down all network workers for this user.
+	// Context con gắn riêng cho phiên đăng nhập này; hủy nó lúc Logout sẽ dọn sạch mọi goroutine mạng.
 	ctx, cancel := context.WithCancel(appContext)
 	*sessionCancel = cancel
 	status := tview.NewTextView().SetWrap(true)
-	// Mutated exclusively on the tview UI event loop (via QueueUpdateDraw), so no mutex is needed.
+	// Map states chỉ được sửa duy nhất trên UI event loop của tview (qua QueueUpdateDraw) nên không bị data race.
 	states := map[string]string{"TCP": "Connecting", "UDP": "Starting", "Chat": "Disconnected"}
 	refreshStatus := func(protocol, value string) {
 		states[protocol] = value
 		status.SetText("Connections: TCP " + states["TCP"] + " · UDP " + states["UDP"] + " · chat " + states["Chat"])
 	}
 
-	// Build fresh per-session screens; WebSocket URL is derived automatically from API_ADDR.
+	// Tạo mới hoàn toàn các màn hình cho mỗi lần đăng nhập; URL WebSocket được suy tự động từ API_ADDR.
 	library := libraryui.NewScreen(app, ctx, api, token, func(value string) { refreshStatus("TCP", value) })
 	wsURL := apiAddress
 	if strings.HasPrefix(wsURL, "https://") {
@@ -81,10 +81,10 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 	} else {
 		wsURL = "ws://" + wsURL
 	}
-	// Note: Chat stays Disconnected until the user explicitly selects "Join room" on F3.
+	// Lưu ý: Chat giữ trạng thái Disconnected cho đến khi người dùng vào F3 bấm "Join room".
 	chat := chatui.NewScreen(app, ctx, strings.TrimRight(wsURL, "/")+"/ws", token, func(value string) { refreshStatus("Chat", value) })
 	alerts := notificationui.NewScreen()
-	// Wire Discover's "Add" action directly into library.Add so new entries appear immediately on F2.
+	// Nối hành động thêm truyện của Discover trực tiếp vào library.Add để truyện hiện ngay bên F2.
 	discovery := discoveryui.NewScreen(app, ctx, api, token, library.Add)
 	pages := tview.NewPages()
 	pages.AddPage("discover", discovery.View(), true, true)
@@ -100,8 +100,8 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 			"Use Logout before changing accounts. Network status appears at the bottom of the screen.")
 	help.SetBorder(true).SetTitle(" Help ")
 	pages.AddPage("help", help, true, false)
-	// Keyboard focus fix (Report Section 4): SwitchToPage alone leaves focus stuck on the nav bar,
-	// so explicitly transfer focus into the active page container.
+	// Bản sửa lỗi Keyboard Focus (Report Mục 4): SwitchToPage chỉ đổi trang hiển thị mà để kẹt focus
+	// ở thanh menu nav, nên phải gọi thêm app.SetFocus(pages) để gõ phím ngay được vào trang mới.
 	showPage := func(name string) {
 		pages.SwitchToPage(name)
 		app.SetFocus(pages)
@@ -116,7 +116,7 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 	shortcuts := map[tcell.Key]string{
 		tcell.KeyF1: "discover", tcell.KeyF2: "library", tcell.KeyF3: "chat", tcell.KeyF4: "alerts", tcell.KeyF5: "help",
 	}
-	// Global shortcut capture: F1–F5 jump directly to screens; F6 returns focus to the top menu.
+	// Bắt phím tắt toàn cục: F1–F5 nhảy thẳng vào từng màn hình; F6 đưa focus về thanh menu trên cùng.
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if page, ok := shortcuts[event.Key()]; ok {
 			showPage(page)
@@ -135,8 +135,8 @@ func showSession(app *tview.Application, appContext context.Context, api *contra
 	refreshStatus("UDP", "Starting")
 	app.SetRoot(layout, true)
 
-	// Start background network workers off the tview event loop (UI updates use QueueUpdateDraw).
-	// Each callback re-checks ctx.Err() == nil to block stale events after Logout.
+	// Chạy I/O mạng trên goroutine nền (tách khỏi UI loop); mọi cập nhật widget đi qua QueueUpdateDraw.
+	// Kiểm tra lại ctx.Err() == nil bên trong callback để chặn sự kiện trễ của tài khoản cũ sau khi Logout.
 	remoteUDP := setting("UDP_ADDR", "127.0.0.1:9091")
 	go library.RunTCP(setting("TCP_ADDR", "127.0.0.1:9090"))
 	go notificationui.RunUDP(ctx, remoteUDP, token, func(message notificationui.Message) {

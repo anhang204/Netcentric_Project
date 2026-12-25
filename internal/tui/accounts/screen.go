@@ -1,6 +1,6 @@
-// [DEMO FLOW 1 - TUI LOGIN / REGISTER SCREEN]
-// Sends POST /api/auth/register or POST /api/auth/login on a background goroutine so the terminal
-// never freezes, then delivers the returned JWT back to shell.showSession via QueueUpdateDraw.
+// [LUỒNG DEMO 1 - MÀN HÌNH ĐĂNG NHẬP / ĐĂNG KÝ TUI]
+// Gọi POST /api/auth/register hoặc POST /api/auth/login trên goroutine nền để không làm đơ terminal,
+// sau đó trả JWT về cho shell.showSession thông qua QueueUpdateDraw.
 package accounts
 
 import (
@@ -11,14 +11,14 @@ import (
 	"github.com/rivo/tview"
 )
 
-// NewScreen returns the login form. onLogin runs on the TUI event loop.
+// NewScreen trả về form đăng nhập/đăng ký. Callback onLogin luôn chạy trên UI event loop của TUI.
 func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPClient, onLogin func(string)) tview.Primitive {
 	username := tview.NewInputField().SetLabel("Username").SetFieldWidth(30)
 	password := tview.NewInputField().SetLabel("Password").SetFieldWidth(30).SetMaskCharacter('*')
 	feedback := tview.NewTextView().SetWrap(true)
 	form := tview.NewForm().AddFormItem(username).AddFormItem(password)
 	form.SetBorder(true).SetTitle(" Login / Register ")
-	// busy guards against duplicate in-flight submissions if the user presses Enter twice.
+	// Cờ busy chặn người dùng bấm Enter 2 lần liên tiếp gửi trùng request khi request cũ chưa trả về.
 	busy := false
 	submit := func(path string, login bool) {
 		if busy {
@@ -27,7 +27,7 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 		input := contract.Credentials{Username: username.GetText(), Password: password.GetText()}
 		busy = true
 		feedback.SetText("Contacting backend…")
-		// Run HTTP I/O off the tview event loop; marshal UI updates back via QueueUpdateDraw.
+		// Thực thi HTTP I/O ngoài UI event loop; đẩy mọi thao tác sửa giao diện về QueueUpdateDraw.
 		go func() {
 			var response contract.LoginResponse
 			var output any
@@ -48,7 +48,7 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 					return
 				}
 				if login {
-					// Clear password input before handing the JWT to shell.showSession.
+					// Xóa trắng ô mật khẩu trước khi chuyển JWT vào shell.showSession.
 					password.SetText("")
 					onLogin(response.Token)
 					return

@@ -1,6 +1,6 @@
-// [DEMO FLOW 0 - STARTUP: STEP 1/3 - CATALOG gRPC PROCESS]
-// Independent process owning catalog.db (30 seeded manga + chapter totals).
-// Starts first on loopback (127.0.0.1:9092). Only the Gin backend dials this service.
+// [LUỒNG DEMO 0 - KHỞI ĐỘNG: BƯỚC 1/3 - TIẾN TRÌNH CATALOG gRPC]
+// Tiến trình độc lập sở hữu riêng file catalog.db (30 truyện seed + tổng số chapter).
+// Khởi chạy đầu tiên trên loopback (127.0.0.1:9092). Chỉ Gin backend mới gọi tới service này.
 package main
 
 import (
@@ -23,27 +23,27 @@ func main() {
 }
 
 func run() error {
-	// Step 1: Resolve gRPC listen address (default loopback 127.0.0.1:9092, never exposed to LAN clients).
+	// Bước 1: Lấy địa chỉ lắng nghe gRPC (mặc định loopback 127.0.0.1:9092, không mở ra LAN cho client).
 	address := setting("CATALOG_ADDR", "127.0.0.1:9092")
-	// Step 2: Open catalog SQLite DB; creates schema and seeds 30 manga once if empty.
+	// Bước 2: Mở catalog SQLite DB; tự tạo bảng và seed 30 truyện đúng 1 lần nếu DB trống.
 	db, err := catalog.Open(setting("CATALOG_DB_PATH", "data/catalog.db"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	// Step 3: Open TCP listener and register the Protobuf CatalogService implementation.
+	// Bước 3: Mở TCP listener và đăng ký CatalogService (sinh từ proto/catalog.proto) lên gRPC server.
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return err
 	}
 	server := grpc.NewServer()
 	catalogpb.RegisterCatalogServiceServer(server, catalog.NewService(db))
-	// Step 4: Serve gRPC requests in a background goroutine so main can watch Ctrl+C.
+	// Bước 4: Chạy server.Serve ở goroutine nền để hàm main còn lắng nghe tín hiệu Ctrl+C.
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
 	log.Printf("Catalog gRPC listening at %s", listener.Addr())
 
-	// Step 5: Wait for Ctrl+C (os.Interrupt) and finish in-flight RPCs gracefully before closing DB.
+	// Bước 5: Chờ Ctrl+C (os.Interrupt) rồi gọi GracefulStop để hoàn tất các RPC đang xử lý dở trước khi đóng DB.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	select {

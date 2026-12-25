@@ -1,6 +1,6 @@
-// [DEMO FLOW 1 - ACCOUNTS: REGISTER, LOGIN & JWT MIDDLEWARE]
-// Handles POST /api/auth/register, POST /api/auth/login, and Bearer JWT protection for HTTP/WS routes.
-// Passwords are stored exclusively as salted bcrypt hashes in users.db.
+// [LUỒNG DEMO 1 - TÀI KHOẢN: ĐĂNG KÝ, ĐĂNG NHẬP & MIDDLEWARE JWT]
+// Xử lý POST /api/auth/register, POST /api/auth/login và lớp bảo vệ Bearer JWT cho HTTP/WS.
+// Mật khẩu chỉ được lưu dưới dạng chuỗi băm bcrypt có salt trong users.db.
 package accounts
 
 import (
@@ -24,8 +24,8 @@ type Handler struct {
 	Tokens *Tokens
 }
 
-// credentials validates JSON body and length bounds.
-// Note: password upper limit is 72 bytes because bcrypt's Blowfish input limit is 72 bytes.
+// credentials kiểm tra JSON đầu vào và giới hạn độ dài.
+// Lý do giới hạn mật khẩu tối đa 72 bytes: thuật toán Blowfish bên trong bcrypt chỉ nhận tối đa 72 bytes.
 func credentials(c *gin.Context) (contract.Credentials, bool) {
 	var input contract.Credentials
 	if err := httpjson.Read(c, &input); err != nil {
@@ -40,8 +40,8 @@ func credentials(c *gin.Context) (contract.Credentials, bool) {
 	return input, true
 }
 
-// Register hashes the password with bcrypt and inserts atomically using ON CONFLICT DO NOTHING
-// (avoids TOCTOU race conditions between concurrent registrations of the same username -> HTTP 409).
+// Register băm mật khẩu bằng bcrypt và chèn nguyên tử nhờ ON CONFLICT DO NOTHING
+// (tránh lỗi race condition TOCTOU khi 2 request cùng đăng ký 1 username -> trả 409 Conflict).
 func (h Handler) Register(c *gin.Context) {
 	input, ok := credentials(c)
 	if !ok {
@@ -71,8 +71,8 @@ func (h Handler) Register(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"username": input.Username})
 }
 
-// Login verifies the stored bcrypt hash and issues a signed HS256 JWT with a fresh SessionID (sid).
-// Both unknown usernames and wrong passwords return the same HTTP 401 message to prevent enumeration.
+// Login kiểm tra mật khẩu khớp với hash bcrypt rồi cấp HS256 JWT kèm SessionID (sid) mới tinh.
+// Cả sai username lẫn sai password đều trả cùng thông báo HTTP 401 để tránh dò tên tài khoản (user enumeration).
 func (h Handler) Login(c *gin.Context) {
 	input, ok := credentials(c)
 	if !ok {
@@ -97,8 +97,8 @@ func (h Handler) Login(c *gin.Context) {
 	c.JSON(http.StatusOK, contract.LoginResponse{Token: encoded})
 }
 
-// RequireUser middleware parses "Authorization: Bearer <jwt>", verifies signature & expiry,
-// and attaches the trusted contract.Identity to Gin context (or aborts with HTTP 401).
+// RequireUser tách header "Authorization: Bearer <jwt>", xác thực chữ ký + thời hạn,
+// rồi gắn contract.Identity đáng tin cậy vào Gin context (nếu lỗi trả ngay HTTP 401).
 func (t *Tokens) RequireUser() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		parts := strings.Fields(c.GetHeader("Authorization"))
@@ -114,7 +114,7 @@ func (t *Tokens) RequireUser() gin.HandlerFunc {
 	}
 }
 
-// User is used by routes protected with RequireUser.
+// User được gọi bên trong các route đã đi qua middleware RequireUser.
 func User(c *gin.Context) contract.Identity {
 	return c.MustGet(identityKey).(contract.Identity)
 }

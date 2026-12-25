@@ -1,9 +1,9 @@
-// [DEMO FLOW 2 & 3 - TUI MY LIBRARY SCREEN (F2)]
-// Displays the authenticated user's reading library and progress editor.
-// Concurrency & consistency features (Report Section 4 / Slide 9):
-//   - Partial-field edits: compares inputs against formBase so saving chapter preserves another session's status
-//   - Version guard (accept): rejects older rows if HTTP responses, reloads, and TCP pushes arrive out of order
-//   - Active-edit protection: live TCP updates refresh the list without overwriting an actively focused form
+// [LUỒNG DEMO 2 & 3 - MÀN HÌNH THƯ VIỆN CÁ NHÂN MY LIBRARY (F2)]
+// Hiển thị danh sách truyện của người dùng hiện tại và form cập nhật tiến độ đọc.
+// Các cơ chế xử lý đồng thời & nhất quán (Report Mục 4 / Slide 9):
+//   - Cập nhật từng phần (Partial edit): so sánh với formBase để sửa chapter không ghi đè status của máy khác
+//   - Chặn bản ghi cũ bằng version (accept): tránh HTTP response, reload và TCP push đến lệch thứ tự làm lùi chapter
+//   - Bảo vệ form đang gõ: TCP push cập nhật ngay danh sách bên trái nhưng không cướp chữ user đang gõ ở form bên phải
 package library
 
 import (
@@ -56,7 +56,7 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 	s.form.AddButton("Save progress", s.save)
 	s.form.SetCancelFunc(func() { app.SetFocus(s.list) })
 	s.form.SetBorder(true).SetTitle(" Reading Progress ")
-	// Pressing Enter or Tab on a selected library entry snapshots it into formBase and focuses the editor.
+	// Bấm Enter hoặc Tab trên một bộ truyện sẽ chụp snapshot vào formBase và chuyển focus sang form sửa.
 	s.list.SetInputCapture(func(key *tcell.EventKey) *tcell.EventKey {
 		if s.selectedID() != "" && (key.Key() == tcell.KeyTab || key.Key() == tcell.KeyEnter) {
 			s.selectItem(s.list.GetCurrentItem())
@@ -74,8 +74,8 @@ func NewScreen(app *tview.Application, ctx context.Context, api *contract.HTTPCl
 
 func (s *Screen) View() tview.Primitive { return s.view }
 
-// Add lets the discovery screen add the selected record and display the outcome.
-// Call it from the event loop. done also runs on the event loop.
+// Add được màn hình Discover gọi để thêm truyện đang chọn vào thư viện (POST /api/library).
+// Phải gọi trên UI event loop; callback done cũng được trả về trên UI event loop.
 func (s *Screen) Add(manga contract.Manga, done func(error)) {
 	go func() {
 		var entry contract.LibraryEntry
@@ -96,7 +96,7 @@ func (s *Screen) Add(manga contract.Manga, done func(error)) {
 	}()
 }
 
-// save computes a minimal partial diff against formBase and submits PUT /api/library/:id/progress.
+// save tính phần chênh lệch tối giản so với formBase rồi gửi PUT /api/library/:id/progress.
 func (s *Screen) save() {
 	if s.saving {
 		return
@@ -115,7 +115,7 @@ func (s *Screen) save() {
 	_, status := s.status.GetCurrentOption()
 	base := s.formBase
 	var input contract.UpdateProgressRequest
-	// Save only edited fields so another session's changes to the other field survive via SQLite COALESCE.
+	// Chỉ gửi trường nào thực sự bị sửa để SQLite COALESCE giữ nguyên trường còn lại nếu máy khác vừa sửa song song.
 	if chapter != base.CurrentChapter {
 		input.CurrentChapter = &chapter
 	}
@@ -129,8 +129,8 @@ func (s *Screen) save() {
 	}
 	s.saving = true
 	s.feedback.SetText("Saving…")
-	// Send HTTP PUT off the event loop; this caller TUI applies the saved row from the HTTP 200 response
-	// while sibling sessions receive the same version via TCP progress_updated.
+	// Gửi HTTP PUT ngoài UI loop; máy bấm Save tự cập nhật từ HTTP 200 trả về,
+	// còn các phiên khác cùng tài khoản sẽ nhận cùng version này qua TCP progress_updated.
 	go func() {
 		var entry contract.LibraryEntry
 		path := "/api/library/" + url.PathEscape(id) + "/progress"
@@ -144,7 +144,7 @@ func (s *Screen) save() {
 			if s.accept(entry) {
 				s.drawList()
 			}
-			// Advance formBase for the fields just saved; if the user hasn't typed further edits, sync the form.
+			// Cập nhật lại mốc formBase cho trường vừa lưu; nếu user chưa gõ thêm gì thì đồng bộ form theo bản ghi mới nhất.
 			if s.formBase == base {
 				s.formBase.CurrentChapter = chapter
 				s.formBase.Status = status
@@ -158,7 +158,7 @@ func (s *Screen) save() {
 	}()
 }
 
-// reload fetches GET /api/library on login and after every TCP reconnect to reconcile missed events.
+// reload gọi GET /api/library lúc mới đăng nhập và sau mỗi lần TCP kết nối lại để bù các sự kiện bị lỡ.
 func (s *Screen) reload() {
 	var response contract.LibraryList
 	err := s.api.Do(s.ctx, http.MethodGet, "/api/library", s.token, nil, &response)
@@ -177,7 +177,7 @@ func (s *Screen) reload() {
 	})
 }
 
-// accept keeps the newest row when HTTP and TCP results arrive in different orders.
+// accept chỉ nhận bản ghi có Version lớn hơn hẳn nhằm tránh gói HTTP/TCP đến trễ ghi đè dữ liệu mới hơn.
 func (s *Screen) accept(entry contract.LibraryEntry) bool {
 	if previous, exists := s.entries[entry.MangaID]; exists && previous.Version >= entry.Version {
 		return false
@@ -198,8 +198,8 @@ func (s *Screen) drawList() {
 	active := 0
 	for index, id := range s.ids {
 		entry := s.entries[id]
-		// Display cached title from Discover if known; otherwise fall back to manga_id so My Library
-		// never depends on Catalog gRPC being online.
+		// Hiện tên truyện nếu đã cache từ Discover; ngược lại hiển thị fallback manga_id (ví dụ "one-piece")
+		// để My Library không bao giờ bị lỗi hay phụ thuộc vào Catalog gRPC.
 		title := s.titles[id]
 		if title == "" {
 			title = id
@@ -211,7 +211,7 @@ func (s *Screen) drawList() {
 	}
 	s.list.SetCurrentItem(active)
 	s.refreshingUI = false
-	// Update the progress form only while it is idle so incoming TCP pushes never overwrite active typing.
+	// Chỉ đồng bộ lại ô nhập trong form khi form đang rảnh (!HasFocus) để TCP push không ghi đè chữ user đang gõ.
 	if selected == "" || !s.form.HasFocus() {
 		s.selectItem(active)
 	}
@@ -242,7 +242,7 @@ func (s *Screen) selectItem(index int) {
 	}
 }
 
-// queue safely dispatches UI mutations onto the tview event loop, ignoring updates after logout.
+// queue đưa hàm cập nhật giao diện vào UI event loop an toàn và tự bỏ qua nếu phiên đã Logout.
 func (s *Screen) queue(update func()) {
 	if s.ctx.Err() != nil {
 		return

@@ -1,6 +1,6 @@
-// [DEMO FLOW 0 - BACKEND ROUTER & HUB WIRING]
-// Connects Gin HTTP routes, JWT middleware, users.db handlers, TCP Progress Hub, and WS Chat Hub.
-// Discovery and Release routes are registered onto App.Router by cmd/backend/main.go.
+// [LUỒNG DEMO 0 - LẮP RÁP ROUTER & HUB CỦA BACKEND]
+// Kết nối các route HTTP của Gin, middleware kiểm tra JWT, các handler dùng users.db, TCP Progress Hub và WS Chat Hub.
+// Route Discovery và Release được gắn thêm vào App.Router từ cmd/backend/main.go.
 package bootstrap
 
 import (
@@ -22,24 +22,24 @@ type App struct {
 }
 
 func New(db *sql.DB, tokens *accounts.Tokens, catalog library.Catalog) *App {
-	// gin.New() + gin.Recovery() catches handler panics without cluttering output with default logs.
+	// Dùng gin.New() + gin.Recovery() để bắt panic của từng request mà không làm nhiễu log stdout bằng gin.Logger().
 	router := gin.New()
 	router.Use(gin.Recovery())
-	// Create in-memory real-time hubs: Progress (TCP :9090) and Chat (WebSocket on /ws).
+	// Khởi tạo 2 hub chạy trên RAM (in-memory): Progress (TCP :9090) và Chat (WebSocket /ws).
 	app := &App{Router: router, Progress: progress.New(tokens.Verify), chat: chat.New()}
 	accountRoutes := accounts.Handler{DB: db, Tokens: tokens}
-	// Inject app.Progress.Publish so committed library updates fan out to sibling TCP sessions.
+	// Truyền hàm app.Progress.Publish vào libraryRoutes để sau khi commit DB thì đẩy ngay sự kiện TCP.
 	libraryRoutes := library.Handler{DB: db, Catalog: catalog, Publish: app.Progress.Publish}
 
-	// Public endpoints: pre-demo LAN health check and account register/login.
+	// Các route công khai: kiểm tra kết nối LAN (/api/health) và đăng ký/đăng nhập.
 	router.GET("/api/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	router.POST("/api/auth/register", accountRoutes.Register)
 	router.POST("/api/auth/login", accountRoutes.Login)
-	// Protected library endpoints: RequireUser() verifies Bearer JWT before reaching handlers.
+	// Các route thư viện có bảo vệ: middleware RequireUser() xác thực Bearer JWT trước khi vào handler.
 	router.GET("/api/library", tokens.RequireUser(), libraryRoutes.List)
 	router.POST("/api/library", tokens.RequireUser(), libraryRoutes.Add)
 	router.PUT("/api/library/:mangaId/progress", tokens.RequireUser(), libraryRoutes.Update)
-	// Protected WebSocket endpoint sharing port :8080: JWT is verified BEFORE HTTP 101 Upgrade.
+	// Endpoint WebSocket dùng chung cổng :8080: xác thực JWT NGAY TRƯỚC KHI nâng cấp HTTP 101 Upgrade.
 	router.GET("/ws", tokens.RequireUser(), func(c *gin.Context) {
 		app.chat.Handle(c.Writer, c.Request, accounts.User(c))
 	})
